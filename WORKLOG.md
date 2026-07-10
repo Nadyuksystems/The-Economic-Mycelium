@@ -4,6 +4,32 @@ This is the durable project trail for humans and agents. Keep entries concise, f
 
 ## 2026-07-09 America/Phoenix
 
+### Session 15 Historical Calibration Framework V0
+
+Status: complete
+
+Goal: validate the engine's causal-pathway logic against documented historical expectations (e.g., does a 2008-style housing/credit shock correctly route stress into Housing → Homebuilders → Labor?) without adding any new propagation logic, new node/edge types, or scoring formulas. Backend/test-suite only, no frontend panel.
+
+Added:
+
+- `backend/historical_scenarios.py`: a static registry of two historical scenarios, each pairing an ordinary `EconomicEvent`/`EventShock` input (same shape as `backend/sample_data.py`'s fixtures) with a human-written `HistoricalExpectation` (`expected_stressed_nodes`, `expected_clusters`, `expected_causal_pathway`, `notes`). "2008 Housing Crisis" shocks Housing, Credit, Regional Banks, and Homebuilders directly. "1973 Oil Shock" shocks Energy and Commodities directly. Both use only existing graph nodes/edges/clusters — no new graph elements.
+- `backend/calibration.py`: a pure comparator, `calibrate(scenario_view, expected) -> CalibrationResult`, that diffs an already-computed `ScenarioViewModel` against the expectation using three deterministic checks — set overlap on `top_stressed_nodes`, set overlap on the top-N `cluster_stress_summary` entries, and an ordered-subsequence check of `expected_causal_pathway` against `causal_trace` nodes stable-sorted by `effect_order`. Each dimension gets its own `match`/`partial`/`mismatch` verdict; the overall verdict is the worst of the three. No new scoring math, no fuzzy matching, no ML — the unmodified `run_scenario` engine is the only thing producing numbers.
+- `tests/historical_calibration_test.py`: runs both historical scenarios through the real engine and asserts `match` verdicts on all three dimensions for both, plus negative-path tests (an expected stressed node never reached, a pathway node the engine never routes to, a reversed expected pathway order) proving the comparator actually reports `partial`/`mismatch` rather than always passing.
+- `docs/architecture/historical-calibration-framework-v0.md`: full contract — states plainly this validates existing causal routing against a documented, human-written expectation, and is not a backtest, not live-data-calibrated, and not a prediction of market outcomes.
+
+Explicitly out of scope (per session brief): no frontend UI, no comparison against real market/price data, no new node/edge types, no new confidence/scoring formulas, no changes to `backend/scenario.py`, `backend/contracts.py`, or any existing session's behavior.
+
+Calibration results (both scenarios calibrated to `match` on every dimension against the unmodified engine — no mismatch was found, so no "expected" block was adjusted to force a pass):
+
+- **2008 Housing Crisis**: `top_stressed_nodes` = Credit (1.00), Housing (1.00), Regional Banks (1.00), Homebuilders (0.91) — exact match against `expected_stressed_nodes`. Top clusters = Credit Cycle (1.00), Credit Intermediaries (1.00), Rate Sensitive (0.96) — exact match. Causal trace reaches Labor downstream (`effect_order` 1) via the existing Homebuilders → Labor edge, after Housing and Homebuilders (`effect_order` 0) — the expected pathway `[housing, homebuilders, labor]` holds as an ordered subsequence of the observed order `[credit, housing, regional_banks, homebuilders, labor, consumer]`. Documented explicitly in `notes`: Labor's own stress change at this scenario's default 2-wave propagation depth is small and slightly negative (`-0.02`, baseline decay/resilience outweighing a weak two-hop signal) even though the routing itself is correct — the framework checks routing, not magnitude direction.
+- **1973 Oil Shock**: `top_stressed_nodes` = Energy (1.00), Commodities (1.00), Inflation (0.42) among the top 3 (Homebuilders, unrelated to the oil-shock narrative, is 4th and correctly excluded from the expectation) — exact match. Top clusters = Input Costs (1.00), Price Level (0.42) — exact match. Causal trace reaches Inflation downstream via the existing energy/commodity input-cost-pass-through edges, giving observed order `[energy, commodities, inflation]` — exact match against the expected pathway. The pathway deliberately does not extend to Rates: V0's Inflation → Rates edge weight is only 0.1, and Rates only becomes materially "downstream" at propagation depths beyond the engine's default (verified interactively — not a reliable two-hop result worth asserting in a regression test).
+
+Verification:
+
+- `python -m unittest discover -s tests -p "*_test.py"` passed with 40 tests (32 prior + 8 new in `tests/historical_calibration_test.py`).
+- `python -m py_compile backend/*.py` passed, including the two new modules.
+- `npm.cmd test` passed with 42 JS tests (unchanged) and 40 backend tests via the `test:backend` script — this session touched no frontend files.
+
 ### Session 14 Multi-Scenario Comparison V0
 
 Status: complete
