@@ -6,6 +6,8 @@ Last updated: 2026-07-10 America/Phoenix
 
 Status: COMPLETE
 
+Session 12B (PR #2 targeted review follow-up) is complete: capped the sanitized run-id filename segment to the existing 60-character limit after reproducing an overlong-filename edge case with an adversarial/legacy run record. A regression assertion covers a 500-character run id. Full JS/backend tests and syntax/compile checks pass; no runtime behavior or backend contract changed.
+
 Session 12 (Exportable Scenario Report V0) is complete: added a deterministic, standalone-HTML export capability for any run in Scenario Run History, generated entirely from the exact stored run snapshot (read-only, no rerun, no re-mapping, no recalculation, no mutation of history/active scenario/baseline). See Session 12 Verification below and `docs/architecture/exportable-scenario-report-v0.md` for the full contract.
 
 Session 11B (Fresh Clone Verification + Repo Hygiene) is complete: cloned the pushed GitHub repo (`marknadyuk-tech/The-Economic-Mycelium`) into a fresh temporary folder outside the working project, followed the README setup path exactly, and verified it reproduces cleanly. Fixed one real reproducibility gap found in the process: `requirements.txt` listed unpinned `fastapi`/`uvicorn`, and a fresh `pip install` now pulls a `fastapi`/`starlette` release whose `TestClient` hard-requires a separate `httpx2` package, breaking 2 of 6 backend test files on import. Pinned `fastapi==0.139.0`, `uvicorn==0.51.0`, and added `httpx2==2.5.0` to `requirements.txt`, and documented the `pip install -r requirements.txt` step in the README Backend Boundary section. See Session 11B Verification below.

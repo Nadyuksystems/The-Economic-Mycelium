@@ -322,6 +322,11 @@ test("exported filename is sanitized and stable", async () => {
   const filename = api.buildReportFileName(model);
 
   assert.match(filename, /^economic-mycelium-scenario-report-[a-z0-9-]+-run-1\.html$/);
+
+  const longRunId = api.buildReportFileName({
+    header: { scenario_name: "Scenario", run_id: "x".repeat(500) }
+  });
+  assert.equal(longRunId, `economic-mycelium-scenario-report-scenario-${"x".repeat(60)}.html`);
 });
 
 test("graceful handling of an older, incomplete history record", async () => {

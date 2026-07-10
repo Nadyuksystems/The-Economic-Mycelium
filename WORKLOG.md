@@ -4,6 +4,15 @@ This is the durable project trail for humans and agents. Keep entries concise, f
 
 ## 2026-07-10 America/Phoenix
 
+### Session 12B PR Review Follow-up
+
+Status: complete
+
+- Targeted PR #2 review reproduced one filename-sanitization edge case: the scenario slug was length-capped, but an adversarial or legacy `runId` could still create an overlong download filename.
+- Capped the sanitized run-id segment to the existing 60-character filename-segment limit and added a regression assertion using a 500-character run id.
+- No UI, scenario execution, report content, backend contract, or browser runtime behavior changed.
+- Verification: `npm run test:js` 36/36, `npm run test:backend` 32/32, `node --check src/app.js`, `node --check src/reportExport.js`, and `python -m py_compile backend/*.py` all passed.
+
 ### Session 12 Exportable Scenario Report V0
 
 Status: complete

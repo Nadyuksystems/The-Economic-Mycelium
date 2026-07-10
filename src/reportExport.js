@@ -79,7 +79,10 @@
       0,
       MAX_FILENAME_SLUG_LENGTH
     );
-    const runId = sanitizeFileNameSegment(reportModel?.header?.run_id, "unknown-run");
+    const runId = sanitizeFileNameSegment(reportModel?.header?.run_id, "unknown-run").slice(
+      0,
+      MAX_FILENAME_SLUG_LENGTH
+    );
     return `economic-mycelium-scenario-report-${slug}-${runId}.html`;
   }
 
