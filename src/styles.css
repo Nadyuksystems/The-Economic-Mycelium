@@ -847,6 +847,35 @@ button:disabled {
   background: #f8faf9;
 }
 
+.scenario-laboratory {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+  padding: 10px;
+  border: 1px solid #b8d2ca;
+  border-radius: 8px;
+  background: #f3faf7;
+}
+
+.scenario-laboratory label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  color: #3e474d;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.scenario-laboratory select {
+  border: 1px solid #cfd7db;
+  border-radius: 5px;
+  background: #ffffff;
+  padding: 5px 6px;
+  color: #202326;
+  font: inherit;
+}
+
 .scenario-preset label {
   display: grid;
   grid-template-columns: 1fr auto;

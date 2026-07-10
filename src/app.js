@@ -98,6 +98,7 @@
   let activeRuntimeMode = LOCAL_FALLBACK_MODE;
   let manualInputs = emptyManualInputs();
   let selectedEventId = SCENARIO_PRESETS[0].id;
+  let loadedLibraryScenarioId = null;
   let eventInputText = "";
   let lastEventMapping = null;
   let runHistory = [];
@@ -194,6 +195,7 @@
     } else {
       manualInputs = emptyManualInputs();
       selectedEventId = SCENARIO_PRESETS[0].id;
+      loadedLibraryScenarioId = null;
       eventInputText = "";
       // Reset Baseline clears the active comparison selection but keeps
       // run history intact, per Scenario Run History + Comparison V0.
@@ -266,6 +268,10 @@
     return SCENARIO_PRESETS.some((preset) => preset.id === value)
       ? value
       : SCENARIO_PRESETS[0].id;
+  }
+
+  function getLoadedLibraryScenario() {
+    return window.EconomicMyceliumScenarioLibrary?.getScenario(loadedLibraryScenarioId) ?? null;
   }
 
   function getPresetEvent(id) {
@@ -704,12 +710,14 @@
   // and no investment advice — a deterministic, browser-memory run log.
   function classifyRunSource(scenarioApplied) {
     if (!scenarioApplied) return "default";
+    if (getLoadedLibraryScenario()) return "library";
     if (hasManualInputs(manualInputs)) return "manual";
     if (lastEventMapping) return "event-mapped";
     return "preset";
   }
 
   function buildRunLabel(source, event) {
+    if (source === "library") return `Library: ${getLoadedLibraryScenario()?.name ?? event.label}`;
     if (source === "manual") return "Manual inputs";
     if (source === "event-mapped") {
       const trimmed =
@@ -798,6 +806,9 @@
     return {
       runSource: source,
       label: buildRunLabel(source, event),
+      scenarioMetadata: source === "library"
+        ? (() => { const scenario = getLoadedLibraryScenario(); return scenario ? { id: scenario.id, name: scenario.name, version: scenario.version, category: scenario.category, tags: [...scenario.tags] } : null; })()
+        : null,
       eventText: source === "event-mapped" ? eventInputText : null,
       selectedPresetId: source === "preset" ? selectedEventId : null,
       manualInputs: source === "manual" ? { ...manualInputs } : null,
@@ -1139,6 +1150,7 @@
             <button class="command-button" id="reset-baseline" type="button" ${scenarioApplied ? "" : "disabled"}>Reset Baseline</button>
           </div>
           ${renderScenarioPresetControl(scenarioApplied)}
+          ${renderScenarioLaboratory(scenarioApplied)}
           ${renderManualInputControls(scenarioApplied)}
           ${renderEventInputControl()}
           <div class="metric-stack">
@@ -1286,6 +1298,20 @@
     `;
   }
 
+  function renderScenarioLaboratory(scenarioApplied) {
+    const scenarios = window.EconomicMyceliumScenarioLibrary?.scenarios ?? [];
+    const loaded = getLoadedLibraryScenario();
+    if (!scenarios.length) return "";
+    return `
+      <div class="scenario-laboratory" aria-label="Scenario Laboratory">
+        <p class="manual-inputs-title">Scenario Laboratory <span>deterministic test scenarios</span></p>
+        <label><span>Scenario library</span><select id="scenario-library-select" ${scenarioApplied ? "disabled" : ""}>${scenarios.map((scenario) => `<option value="${escapeHtml(scenario.id)}" ${scenario.id === loadedLibraryScenarioId ? "selected" : ""}>${escapeHtml(scenario.name)}</option>`).join("")}</select></label>
+        <button class="command-button" id="load-library-scenario" type="button" ${scenarioApplied ? "disabled" : ""}>Load Scenario</button>
+        ${loaded ? `<p class="trace-note"><strong>${escapeHtml(loaded.name)}</strong> · ${escapeHtml(loaded.category)} · ${escapeHtml(loaded.description)}</p><div class="trace-counts">${loaded.tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join("")}</div><p class="manual-inputs-note">Loaded library inputs override the manual fields. Run History and reports preserve this scenario identity.</p>` : `<p class="manual-inputs-note">Load a predefined deterministic test scenario. These are not predictions.</p>`}
+      </div>
+    `;
+  }
+
   function escapeHtml(value) {
     return String(value)
       .replace(/&/g, "&amp;")
@@ -1340,6 +1366,7 @@
   }
 
   function renderManualInputControls(scenarioApplied) {
+    const libraryLoaded = Boolean(getLoadedLibraryScenario());
     return `
       <div class="manual-inputs" aria-label="Manual scenario inputs">
         <p class="manual-inputs-title">Manual inputs <span>0.00 to 1.00</span></p>
@@ -1347,11 +1374,11 @@
           ([name, label]) => `
             <label>
               <span>${label}</span>
-              <input data-manual-input="${name}" type="number" min="0" max="1" step="0.01" value="${manualInputs[name]}" ${scenarioApplied ? "disabled" : ""} />
+              <input data-manual-input="${name}" type="number" min="0" max="1" step="0.01" value="${manualInputs[name]}" ${(scenarioApplied || libraryLoaded) ? "disabled" : ""} />
             </label>
           `
         ).join("")}
-        <p class="manual-inputs-note">Leave all values at 0 to run the default deterministic scenario.</p>
+        <p class="manual-inputs-note">${libraryLoaded ? "Library scenario inputs are active; reset baseline to return to manual inputs." : "Leave all values at 0 to run the default deterministic scenario."}</p>
       </div>
     `;
   }
@@ -2091,6 +2118,16 @@
       runEventIngestion().catch((error) => {
         renderError(error instanceof Error ? error.message : "Failed to map and run event");
       });
+    });
+
+    document.querySelector("#load-library-scenario")?.addEventListener("click", () => {
+      const id = document.querySelector("#scenario-library-select")?.value;
+      const scenario = window.EconomicMyceliumScenarioLibrary?.getScenario(id);
+      if (!scenario) return;
+      loadedLibraryScenarioId = scenario.id;
+      selectedEventId = scenario.inputs.event_id;
+      manualInputs = window.EconomicMyceliumScenarioLibrary.cloneInputs(scenario.inputs).manual_inputs;
+      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
     });
   }
 
