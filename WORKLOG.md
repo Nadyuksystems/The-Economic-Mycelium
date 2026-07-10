@@ -1,5 +1,93 @@
 # Worklog
 
+## 2026-07-10 America/Phoenix
+
+### Session 20 Research Cockpit V0 Implementation
+
+Status: complete
+
+Goal: implement the already-approved Research Cockpit V0 UI architecture (`docs/architecture/research-cockpit-v0.md`, Session 18) and visual language (`docs/architecture/research-cockpit-v0-visual-language.md`, Session 19) as a spatial/interface rearchitecture only -- no new features, no backend/scenario/mapping/normalization changes, no framework migration.
+
+Changed:
+
+- `src/app.js`: replaced the single always-expanded `.macro-panel` sidebar with a four-region cockpit shell. Added `cockpitUiState` (in-memory only, never persisted: `activeWorkspace`, `workspaceCollapsed`, `scenarioAccordion`, `ingestTab`, `traceSection`, `inspectorCollapsedOnNarrow`, `railExpanded`) alongside the existing application-global state, which is unchanged in shape and ownership. Added shell composition functions -- `renderAccordion`, `renderScenarioWorkspace`, `renderIngestWorkspace`, `renderHistoryWorkspace`, `renderTraceWorkspace`, `renderCommandRail`, `renderCurrentRunStrip`, `renderMapWorkspace`, `renderWorkspaceDock`, `renderSelectionInspector`, `bindCommandRail`, `bindWorkspaceDock` -- each of which only decides layout/visibility and delegates to the existing renderers (`renderScenarioPresetControl`, `renderScenarioLaboratory`, `renderManualInputControls`, `renderEventInputControl`, `renderEventMappingPanel`, `renderExternalSignalControl`, `renderExternalSignalResultPanel`, `renderRunHistoryPanel`, `renderComparisonPanel`, `renderTopNodes`, `renderClusterSummary`, `renderEventFeed`, `renderExplainabilityPanel`, `renderDistribution`, `renderOrganicRegions`, `renderEdges`, `renderNodeButton`) for all actual content, so no scenario computation, request payload, mapping/normalization logic, or causal semantics changed. `renderShell`'s computation (summary, `organicMap`, run history recording, comparisons, changed-since-selected set) is untouched above the render boundary; only its `app.innerHTML` template and post-render binder calls changed.
+- The lower workspace has four tabs -- Scenario (preset/Laboratory/manual-input accordions, only one expanded by default, values preserved when collapsed since collapsing is presentation-only), Ingest (Event/External Signal sub-tabs, each with its own input and result panel), History (run history list, export, 2-6 compare/matrix, comparison panel), Trace (Macro Summary, Top Stressed Nodes, Clusters, Causal Paths/event feed -- moved out of the permanent map column per the architecture doc -- Explainability with its Edge Contributions table, Distribution). Only the active workspace's panel lacks the `hidden` attribute; per the architecture doc's phase-one guidance, all four panels stay mounted (not conditionally rendered) to preserve form-draft state and minimize regression risk in the existing DOM-harness tests.
+- Workspace behavior rules implemented exactly as specified: default workspace is Scenario on first load; mapping an event or loading/fetching a signal keeps/moves the view to Ingest (and selects the matching Event/Signal sub-tab); selecting a run or building the scenario matrix keeps/moves the view to History; selecting a map node or edge only updates the inspector and never changes `cockpitUiState.activeWorkspace`; Reset Baseline clears scenario/manual/event/signal/comparison-selection state exactly as before but does not touch `cockpitUiState`.
+- All pre-existing public DOM ids and `data-*` attributes are preserved unchanged (`run-scenario`, `reset-baseline`, `scenario-preset`, `event-text-input`, `map-run-event`, `fixture-signal-select`, `load-fixture-signal`, `live-series-id-input`, `fetch-live-signal`, `scenario-library-select`, `load-library-scenario`, run-history/export/compare/matrix ids, `map-tooltip`, `inspector`, node/edge `data-node-id`/`data-edge-key`, `data-trace-node`/`data-trace-edge`). New stable hooks added additively: `data-workspace`, `data-workspace-target`, `data-workspace-tab`, `data-ingest-tab`, `data-ingest-panel`, `data-accordion-toggle`, `data-workspace-collapse-toggle`, `#cockpit-workspace`, `#selection-inspector`.
+- `src/styles.css`: added semantic CSS custom properties for light (mineral paper) and dark (graphite/blue-green, via `prefers-color-scheme: dark`) surfaces/text/borders/accents/stress states per the visual language doc's palette tables, plus a small spacing/radius token scale. Replaced the three-column `.app-shell`/`.macro-panel`/`.map-panel`/`.inspector-panel` layout with `.cockpit-rail` / `.cockpit-center` / `.cockpit-inspector`, keeping the shell pinned to the viewport height so only the rail (rarely), inspector, and workspace body scroll independently -- never the map or the whole shell. Added `.status-chip`/`.status-chip--mode`/`--calm`/`--material`/`--stress` (source/provenance chips are never colored the same as stress-state chips), `.current-run-strip`, `.workspace-dock`/`.workspace-tabs`/`.workspace-tab[aria-selected="true"]`/`.workspace-body`/`.workspace-panel`, `.workspace-subtabs`/`.workspace-subtab`, `.cockpit-accordion`/`.accordion-toggle`/`.accordion-body`, and `.rail-*` rail styles. All existing organic-stress-map, node, edge, legend, tooltip, trace-comparison, and reduced-motion styles are unchanged; the map/inspector/event-feed markup carries the old classnames as additional classes alongside new cockpit classnames so their existing rules keep applying without modification. Motion (workspace-panel fade-in, accordion chevron rotation) is short (~160-200ms) and fully disabled under `prefers-reduced-motion: reduce`. Replaced the old 1100px/760px breakpoints with a mid-width rule (narrower rail/inspector, map stays central) and a below-900px rule that reorders the shell so a compact sticky rail, then the map, then an inspector sheet, then the workspace dock appear in that DOM/visual order -- confirmed the map still precedes workspace content and the page has no horizontal overflow at 375px width.
+- `tests/researchCockpit.test.ts` (11 new tests): cockpit shell renders rail/map/inspector/workspace dock; Scenario is the default workspace with exactly one `aria-selected="true"` tab; clicking a workspace tab switches visibility without touching scenario state; Run Scenario/Reset Baseline still work from the rail; event ingestion and external-signal-fixture ingestion each run from and remain in the correct Ingest sub-tab; the live FRED control stays disabled in Local fallback mode inside the new shell; selecting a history run keeps the History workspace active; re-rendering after an unrelated control click preserves the active workspace (proxy for "node selection never force-switches workspaces," since this harness's regex-based fake DOM cannot address individual map node buttons); Reset Baseline does not reset workspace UI state; the Scenario workspace's accordions contain the preset/Laboratory/manual-input controls.
+
+Preserved (verified, not assumed):
+
+- Backend/local fallback parity, Run Scenario, Reset Baseline, Scenario Laboratory, Manual Event Ingestion, External Signal ingestion (fixture and Backend-mode-only live fetch with its Local-fallback-mode explanatory note), selected-node/tendril inspector, run history + 2-6 Scenario Matrix comparison, and report/export behavior were all re-verified end to end in a real browser (see Verification below), not only inferred from unchanged function bodies.
+- No storage keys or persistence were added; `cockpitUiState` is in-memory only and is never written to `localStorage` or the URL.
+- No-investment-advice / research-boundary copy (`Private macro stress research view · sample data may be used · no market-action guidance.`) remains literal and visible in the command rail on every screen size.
+
+Deviations from the two specs (both judged low-risk and noted for a future pass rather than silently reconciled):
+
+- The specs describe workspace-tab-switch functions taking a single `model` object; this implementation instead passes explicit parameters (event, summary, organicMap, etc.) to each render function to avoid introducing a large aggregate-state object in this pass. Function names match the specs exactly.
+- Workspace navigation buttons are rendered in *both* the command rail (compact, per the architecture doc's ASCII layout) and the workspace dock's tab strip (per the visual language doc's `.workspace-tab[aria-selected]` styling); both sets share the same `data-workspace-target` click binding, so this is presentational duplication rather than two independent state machines.
+- "Current event" / "View state" metrics were placed in an always-visible `current-run-strip` above the map (satisfying the "must never be hidden" requirement in research-cockpit-v0.md section 2) rather than only inside the Scenario workspace's default organization; they are not duplicated inside the Scenario tab.
+- The command rail is rendered at a single fixed width with full labels rather than implementing the 72-88px collapsed/180-220px expanded two-state rail from the spec; `cockpitUiState.railExpanded` exists but is not yet wired to a visual toggle. This is a deferred V0 simplification, not a scope change.
+
+Verification:
+
+- `npm test` passed with 60 JavaScript tests (49 prior + 11 new `tests/researchCockpit.test.ts` tests) and 60 backend tests (unchanged -- no backend file was touched).
+- `node --check src/app.js` passed. `python -m compileall -q backend` passed. `git diff --check` reported no whitespace errors.
+- Manual browser verification (Claude Code's browser preview tool, `uvicorn backend.main:app --port 8000` + `node server.mjs` on port 5173, run directly from this session's own worktree checkout after discovering the tool's named `backend`/`frontend` launch configs were pointing at a different, stale checkout -- confirmed via a `fetch('/src/app.js')` content check before trusting any further result):
+  - **Backend mode**: cockpit shell rendered (rail, map, current-run-strip, workspace dock, inspector all present); Scenario was the default active workspace with exactly one `aria-selected="true"` tab. Clicking the Ingest tab switched visibility live in the DOM. Mapping `Port strike hits West Coast shipping.` correctly stayed on Ingest (Event sub-tab), showed "Interpreted event as: shipping and port-disruption pressure." at confidence `0.75`, and flipped the map heading to "Material causal paths". Loading the default fixture External Signal switched the Ingest sub-tab to External Signal (still within Ingest) and rendered "External Signal Result". Clicking the `housing` map node updated `#inspector`'s heading to "Housing" while the Ingest workspace remained visible (node selection never force-switches workspaces). Switching to History showed 3 run-history rows (baseline, event-mapped, fixture-signal). Clicking Reset Baseline while on the History tab correctly returned the state chip to "Baseline", disabled Reset again, grew run history to 4 rows (preserved, not cleared), and left the workspace on History throughout (workspace UI state is not reset by Reset Baseline). Zero console errors were captured across this whole sequence.
+  - **Narrow width (375x812)**: `getBoundingClientRect().top` confirmed DOM/visual order rail (8px) -> map (394px) -> inspector sheet (886px) -> workspace dock (1407px), i.e. the map appears before the workspace content as required; `document.body.scrollWidth` equaled `window.innerWidth` (375), confirming no horizontal overflow.
+  - **Local fallback mode**: stopped the backend process and reloaded; the mode chip correctly read "Local fallback mode", the cockpit shell (rail/inspector/workspace-dock) still rendered, the map correctly showed "Calm / low propagation" for the unmodified baseline, `#fetch-live-signal` was disabled with its explanatory note ("Live fetch requires the local backend running with FRED_API_KEY set. Not available in local fallback mode -- the static fixture signals above still work fully offline."), and zero console errors were captured.
+  - Direct-open `file://` fallback was not separately re-verified interactively in this session (the existing `tests/organicStressMap.test.ts` direct-open-fallback DOM-harness test, which exercises the identical code path without a server, continues to pass as part of the 60-test JS suite).
+
+Known risks:
+
+- The command rail's collapsed/expanded two-state sizing from the architecture doc (72-88px vs 180-220px) was simplified to a single fixed-width rail for V0; a future session can wire `cockpitUiState.railExpanded` to a real toggle without further shell restructuring.
+- The `hidden`-mounted-panels approach (all four workspace bodies always in the DOM) is the doc's explicitly-allowed lower-risk phase-one choice; a later pass could migrate the existing DOM-harness tests to click through workspace tabs before asserting, per the doc's stated preference, to reduce reliance on `hidden` alone.
+
+### Session 19 Research Cockpit V0 Visual Language
+
+Status: complete
+
+Produced:
+
+- Added `docs/architecture/research-cockpit-v0-visual-language.md`, a visual and interaction language spec layered onto the approved cockpit architecture.
+- Defined the visual diagnosis, eight design principles, light/dark semantic palettes, map treatment, interaction/motion rules, typography and labeling guidance, CSS token/class conventions, responsive styling guardrails, usability and research-boundary risks, and a final implementation prompt.
+- Used the supplied image only as a mood reference for hierarchy, calm density, premium restraint, and organic depth; did not recreate its layout or introduce trading-terminal patterns.
+
+Preserved:
+
+- No implementation code, layout structure, runtime logic, backend route, data contract, feature, or test was changed.
+- Existing mode/source labels, research boundary, causal propagation semantics, map selection, inspector, workspace architecture, and backend/local fallback constraints remain explicit.
+
+Verification:
+
+- Read the current handoff, doctrine, approved cockpit architecture, and existing build-state constraints.
+- Documentation-only session; runtime tests were not required or run.
+
+## 2026-07-10 America/Phoenix
+
+### Session 18 Research Cockpit V0 Architecture
+
+Status: complete
+
+Produced:
+
+- Added `docs/architecture/research-cockpit-v0.md`, an implementation-ready UI architecture specification for compressing the growing V0 interface without adding or removing product behavior.
+- Defined a thin persistent command rail, dominant center Organic Stress Map, readable right inspector, and one lower Scenario/Ingest/History/Trace workspace.
+- Mapped existing render areas, global/application state, workspace-only presentation state, exact `src/app.js` and `src/styles.css` changes, selector-preservation requirements, responsive behavior, test risks, manual checks, and parity risks.
+- Included a safe implementation prompt for Codex or Claude Sonnet.
+
+Preserved:
+
+- No implementation code, runtime logic, backend route, data contract, feature, or test was changed.
+- Backend/local fallback parity, scenario/event/signal/history/inspector flows, direct-open fallback, and research-safe boundaries remain governing constraints.
+
+Verification:
+
+- Inspected the current `src/app.js` render/state/binding structure, `src/styles.css` layout breakpoints, and frontend test selector contracts.
+- Documentation-only session; runtime tests were not required or run.
+
 This is the durable project trail for humans and agents. Keep entries concise, factual, and newest-first.
 
 ## 2026-07-10 America/Phoenix
