@@ -216,6 +216,73 @@ test("reset baseline preserves run history rather than clearing it", async () =>
   assert.ok(afterCount > beforeCount, "expected run history to grow, not clear, after Reset Baseline");
 });
 
+test("scenario comparison matrix builds from stored history and flags a genuinely universal node", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  document.querySelector("#event-text-input").value = "Port strike hits West Coast shipping.";
+  await clickAndSettle(document.querySelector("#map-run-event"));
+
+  document.querySelector("#event-text-input").value = "Fed hikes interest rates again.";
+  await clickAndSettle(document.querySelector("#map-run-event"));
+
+  document.querySelector("#event-text-input").value = "Oil prices surge after refinery outage.";
+  await clickAndSettle(document.querySelector("#map-run-event"));
+
+  let html = getHtml();
+  const runIds = [...html.matchAll(/data-run-id="(run-\d+)"/g)].map((match) => match[1]);
+  assert.equal(runIds.length, 4, "expected baseline plus 3 event-mapped runs");
+
+  // Compare the 3 event-mapped runs only (the shipping, rates, and oil
+  // scenarios), leaving the calm baseline run out of the selection.
+  const eventRunIds = runIds.filter((runId) => runId !== "run-1");
+  for (const runId of eventRunIds) {
+    await clickAndSettle(document.querySelector(`#compare-run-${runId}`));
+  }
+  await clickAndSettle(document.querySelector("#build-scenario-matrix"));
+
+  html = getHtml();
+  assert.match(html, /Scenario × Node Stress Matrix|Scenario &times; Node Stress Matrix/);
+  assert.match(html, /Event: Oil prices surge after refinery outage\./);
+  assert.match(html, /Event: Fed hikes interest rates again\./);
+  assert.match(html, /Event: Port strike hits West Coast shipping\./);
+
+  // Homebuilders and Regional Banks are stressed in every one of the 3
+  // selected runs' own Top Stressed Nodes lists, so both rows must be
+  // flagged as universal pressure points with matching per-run values.
+  assert.match(
+    html,
+    /<tr class="universal-pressure-point">\s*<td>Homebuilders <span class="badge badge-universal">Universal pressure point<\/span><\/td>\s*<td>0\.41<\/td><td>0\.52<\/td><td>0\.41<\/td>/
+  );
+  assert.match(
+    html,
+    /<tr class="universal-pressure-point">\s*<td>Regional Banks <span class="badge badge-universal">Universal pressure point<\/span><\/td>\s*<td>0\.38<\/td><td>0\.45<\/td><td>0\.38<\/td>/
+  );
+
+  // A node that is only stressed in one of the three runs (e.g. Energy,
+  // driven by the oil scenario) must appear as a row but not be flagged.
+  assert.match(html, /<tr class="">\s*<td>Energy<\/td>/);
+});
+
+test("scenario comparison matrix enforces a 2-6 run selection before building", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  document.querySelector("#event-text-input").value = "Port strike hits West Coast shipping.";
+  await clickAndSettle(document.querySelector("#map-run-event"));
+
+  let html = getHtml();
+  const runIds = [...html.matchAll(/data-run-id="(run-\d+)"/g)].map((match) => match[1]);
+  assert.equal(runIds.length, 2);
+
+  // Selecting only 1 run and building should refuse with a status message,
+  // not render a matrix from a single run.
+  await clickAndSettle(document.querySelector(`#compare-run-${runIds[0]}`));
+  await clickAndSettle(document.querySelector("#build-scenario-matrix"));
+
+  html = getHtml();
+  assert.match(html, /Select at least 2 runs to compare\./);
+  assert.doesNotMatch(html, /class="scenario-matrix"/);
+});
+
 test("manual event ingestion and organic stress map behavior remain intact alongside run history", async () => {
   const { document, getHtml } = await renderFallbackHarness();
   const textarea = document.querySelector("#event-text-input");
