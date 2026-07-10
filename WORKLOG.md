@@ -6,14 +6,14 @@ This is the durable project trail for humans and agents. Keep entries concise, f
 
 ### Session 13 Scenario Laboratory V0
 
-Status: open (publish blocker)
+Status: open (CI gate)
 
 - Added `src/scenarioLibrary.js`, a static registry of five deterministic, versioned scenarios: Federal Rate Hike, Federal Rate Cut (explicit zero-stress control), Oil Supply Shock, Banking Stress, and Housing Downturn. The library supplies existing event inputs only; it does not change the causal engine, backend contract, or local-fallback execution.
 - Added a restrained Scenario Laboratory panel to the existing sidebar. Loading a scenario sets its deterministic input selection, shows description/category/tags, and clearly states that it replaces manual fields for that run.
 - Run History now records source `library` plus immutable scenario id, name, version, category, and tags. Report export renders “This run originated from Scenario Library”; legacy history records safely render “Scenario metadata unavailable.”
 - Added `docs/architecture/scenario-laboratory-v0.md`, library-registry tests, a library-run history test, and report metadata/legacy compatibility assertions.
-- Verification: `npm.cmd test` passed with 40 JS and 32 backend tests; `node --check src/app.js`, `src/scenarioLibrary.js`, and `src/reportExport.js`; Python compilation of every backend module; and `git diff --check` all passed. Shell health checks returned FastAPI `/health` 200 and frontend 200. In-app browser localhost access remains unavailable in this environment (`ERR_CONNECTION_REFUSED`), so the interactive browser checklist could not be independently repeated here.
-- Publish blocker: `gh auth status` reports no authenticated GitHub host, so the feature branch cannot yet be pushed and no draft PR has been opened. The branch is `agent/scenario-laboratory-v0` and the working tree is ready for intentional staging/commit/push after authentication.
+- Verification: `npm.cmd test` passed with 40 JS and 32 backend tests; `node --check src/app.js`, `src/scenarioLibrary.js`, and `src/reportExport.js`; Python compilation of every backend module; and `git diff --check` all passed. Chrome verification in Backend mode loaded and ran Federal Rate Hike and Oil Supply Shock, showed both as Library history rows, and exported both library reports. Chrome console output contained only browser-extension warnings, with no app errors.
+- Publish: committed as `a34b3e2`, pushed on `agent/scenario-laboratory-v0`, and opened as draft PR #3: `https://github.com/marknadyuk-tech/The-Economic-Mycelium/pull/3`. Do not merge until CI passes.
 
 ### Session 12B PR Review Follow-up
 
