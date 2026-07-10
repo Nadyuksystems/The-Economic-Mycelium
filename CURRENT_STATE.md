@@ -1,10 +1,12 @@
 # Current State
 
-Last updated: 2026-07-09 America/Phoenix
+Last updated: 2026-07-10 America/Phoenix
 
 ## Handoff Status
 
 Status: COMPLETE
+
+Session 11B (Fresh Clone Verification + Repo Hygiene) is complete: cloned the pushed GitHub repo (`marknadyuk-tech/The-Economic-Mycelium`) into a fresh temporary folder outside the working project, followed the README setup path exactly, and verified it reproduces cleanly. Fixed one real reproducibility gap found in the process: `requirements.txt` listed unpinned `fastapi`/`uvicorn`, and a fresh `pip install` now pulls a `fastapi`/`starlette` release whose `TestClient` hard-requires a separate `httpx2` package, breaking 2 of 6 backend test files on import. Pinned `fastapi==0.139.0`, `uvicorn==0.51.0`, and added `httpx2==2.5.0` to `requirements.txt`, and documented the `pip install -r requirements.txt` step in the README Backend Boundary section. See Session 11B Verification below.
 
 Session 8 closed the interactive browser verification that Sessions 6, 7, and 7B could not complete. Using Claude Code's browser preview tool (which can reach workspace localhost, unlike the prior in-app browser), the full outstanding checklist was run against a real browser in both Backend mode and Local fallback mode: initial load, manual scenario inputs, Reset Baseline, Organic Stress Map rendering, node/edge selection detail, low-impact calm state, and console-error capture. No environment blocker remains.
 
@@ -14,7 +16,7 @@ Session 10 (Manual Event Ingestion V0) is also complete: added a deterministic k
 
 Session 11 (Scenario Run History + Comparison V0) is also complete: added in-session (browser-memory-only, not persisted) run history and a comparison view, entirely in `src/app.js` — no backend routes, no database, no auth. Every real scenario render (initial load, Run Scenario, Reset Baseline, Map & Run Event) is recorded as a history entry classified by source (`default`, `preset`, `manual`, `event-mapped`); a sidebar Run History panel lists recent runs and lets the user select one for comparison; a Comparison panel shows current-vs-baseline, current-vs-previous, current-vs-selected, and selected-vs-baseline diffs of root shocks, mapped inputs, top stressed nodes, traced edges, cluster responses, and confidence, with an explicit calm/material notice when comparing a low-impact run against a material one. Reset Baseline preserves history and clears only the active comparison selection. Browser verification surfaced and fixed a real honesty gap: local-fallback sample events have no `confidence` field, so the UI now renders `n/a` instead of a misleading `0.00`. See Session 11 Verification below and `docs/architecture/frontend-backend-boundary-v0.md` for the full contract.
 
-See Session 8 Verification, Session 9, Session 10, and Session 11 in WORKLOG.md for exact observed values.
+See Session 8 Verification, Session 9, Session 10, Session 11, and Session 11B in WORKLOG.md for exact observed values.
 
 ## Read Before Work
 
