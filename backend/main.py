@@ -14,6 +14,13 @@ from .contracts import (
     ScenarioRunRequest,
 )
 from .event_mapper import map_event_text
+from .external_adapter import (
+    LiveSignalFetchRequest,
+    SignalIngestionRequest,
+    SignalIngestionResult,
+    normalize_signal,
+)
+from .fred_client import FredClientError, fetch_latest_observation, get_fred_api_key
 from .sample_data import find_event, load_events, load_graph
 from .scenario import has_nonzero_manual_inputs, reset_scenario, run_scenario
 
@@ -129,3 +136,47 @@ def post_event_ingest(request: EventIngestionRequest) -> EventIngestionResult:
     scenario = run_scenario(graph, base_event, request.options, resolved_manual_inputs)
 
     return EventIngestionResult(mapping=mapping, scenario=scenario)
+
+
+@app.post("/signal/ingest", response_model=SignalIngestionResult)
+def post_signal_ingest(request: SignalIngestionRequest) -> SignalIngestionResult:
+    """External Data Adapter Live V0: normalize an explicitly supplied
+    ExternalSignal (a static fixture reading or a manually entered value)
+    and run the existing scenario engine on the result. No network I/O —
+    see POST /signal/fetch-live for the live-fetch counterpart."""
+
+    normalization = normalize_signal(request.signal)
+    graph = load_graph()
+    scenario = run_scenario(graph, normalization.event)
+
+    return SignalIngestionResult(normalization=normalization, scenario=scenario)
+
+
+@app.post("/signal/fetch-live", response_model=SignalIngestionResult)
+def post_signal_fetch_live(request: LiveSignalFetchRequest) -> SignalIngestionResult:
+    """External Data Adapter Live V0: fetch a live reading for series_id from
+    FRED, normalize it, and run the existing scenario engine on the result.
+    This is the only route in the app that imports backend/fred_client.py.
+    Requires FRED_API_KEY to be set as an environment variable on this
+    backend process; the caller never supplies or sees the key."""
+
+    if get_fred_api_key() is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "FRED_API_KEY is not configured on this backend. Set the "
+                "environment variable to enable live fetch, or use the "
+                "static fixture panel instead."
+            ),
+        )
+
+    try:
+        signal = fetch_latest_observation(request.series_id)
+    except FredClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+    normalization = normalize_signal(signal)
+    graph = load_graph()
+    scenario = run_scenario(graph, normalization.event)
+
+    return SignalIngestionResult(normalization=normalization, scenario=scenario)

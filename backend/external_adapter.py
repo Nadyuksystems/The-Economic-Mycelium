@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .contracts import EconomicEvent, EventShock, SourceProvenance
+from .contracts import EconomicEvent, EventShock, ScenarioResult, SourceProvenance
 
 UNMAPPED_SIGNAL_NOTICE = "No supported external signal mapping detected for this series_id."
 
@@ -58,6 +58,37 @@ class SignalNormalizationResult(BaseModel):
     unmapped_series_id: str | None = None
 
 
+class SignalIngestionRequest(BaseModel):
+    """Request body for POST /signal/ingest: a single explicit, structured
+    ExternalSignal (from a static fixture or a manually entered reading).
+    No network I/O — unlike LiveSignalFetchRequest below."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    signal: ExternalSignal
+
+
+class LiveSignalFetchRequest(BaseModel):
+    """Request body for POST /signal/fetch-live: only a series_id. The
+    backend resolves the live reading itself via backend/fred_client.py —
+    the caller never supplies or sees an API key."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    series_id: str
+
+
+class SignalIngestionResult(BaseModel):
+    """Shared success shape for both /signal/ingest and /signal/fetch-live,
+    so the frontend needs only one result renderer regardless of whether the
+    signal came from a static fixture or a live fetch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    normalization: SignalNormalizationResult
+    scenario: ScenarioResult
+
+
 def _clamp(value: float) -> float:
     return max(0.0, min(1.0, value))
 
@@ -70,7 +101,11 @@ def _signal_provenance(signal: ExternalSignal) -> SourceProvenance:
         publisher=signal.source,
         retrieved_at=datetime.fromisoformat(signal.as_of_date).replace(tzinfo=timezone.utc),
         reliability=0.5,
-        notes="Static local fixture reading. No live external call was made.",
+        notes=(
+            "External signal reading normalized via the same deterministic "
+            "rule table used for static fixtures. Origin (static fixture vs. "
+            "live fetch) is tracked by the caller, not this provenance record."
+        ),
     )
 
 
@@ -120,9 +155,10 @@ def normalize_signal(signal: ExternalSignal) -> SignalNormalizationResult:
             f"{signal.unit} as of {signal.as_of_date}."
         ),
         description=(
-            f"Normalized from a static local fixture reading via the "
-            f"{rule['description']} rule. Not a live feed, not calibrated to "
-            "real-time market data."
+            f"Normalized via the {rule['description']} rule. This module "
+            "(external_adapter.py) is a deterministic normalizer only — it "
+            "does not fetch data itself; whether the input reading came "
+            "from a static fixture or a live source is the caller's concern."
         ),
         shocks=[
             EventShock(
