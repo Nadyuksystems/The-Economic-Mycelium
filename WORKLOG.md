@@ -4,6 +4,55 @@ This is the durable project trail for humans and agents. Keep entries concise, f
 
 ## 2026-07-10 America/Phoenix
 
+### Session 12B PR Review Follow-up
+
+Status: complete
+
+- Targeted PR #2 review reproduced one filename-sanitization edge case: the scenario slug was length-capped, but an adversarial or legacy `runId` could still create an overlong download filename.
+- Capped the sanitized run-id segment to the existing 60-character filename-segment limit and added a regression assertion using a 500-character run id.
+- No UI, scenario execution, report content, backend contract, or browser runtime behavior changed.
+- Verification: `npm run test:js` 36/36, `npm run test:backend` 32/32, `node --check src/app.js`, `node --check src/reportExport.js`, and `python -m py_compile backend/*.py` all passed.
+
+### Session 12 Exportable Scenario Report V0
+
+Status: complete
+
+Goal: make an existing, already-computed scenario run in Run History exportable as a clean, deterministic, standalone HTML evidence report — not a new analytical engine, not a rerun.
+
+Added:
+
+- `src/reportExport.js`: a new, dependency-free module loaded before `src/app.js` (no build step, no bundler, consistent with the existing classic-script architecture). Exposes `buildScenarioReportModel(run, generatedAt?)` (pure), `renderScenarioReportHtml(reportModel)` (pure), `buildReportFileName(reportModel)` (pure), and `downloadScenarioReport(run, options?)` (the only browser-touching piece: builds the model, renders HTML, triggers a `Blob` + anchor-click download).
+- `docs/architecture/exportable-scenario-report-v0.md`: the full architecture, section list, determinism, security, and parity notes.
+- `tests/reportExport.test.ts`: 15 new focused tests (deterministic model/HTML generation, required-section inclusion, hostile-string and JSON-appendix escaping, stable ordering, sanitized filenames, an incomplete/older history record, missing optional fields, no-mutation, Backend-mode export, Local-fallback-mode export, and an end-to-end click-to-download flow with a DOM/vm harness matching the existing test conventions).
+- Export button ("Export report") on every Run History row (`src/app.js` `renderRunHistoryRow`), wired through `exportRunReport(runId)` — looks the run up in the existing `runHistory` array and calls `downloadScenarioReport`; never calls `renderShell`/`renderScenario`, so it cannot rerun, re-render, or add a history entry. A small `#export-status` line gives concise success/failure feedback.
+- Minimal CSS for the new export button and status line in `src/styles.css`.
+
+Changed:
+
+- `src/app.js` `buildRunHistoryEntry`: now also stores, on every recorded run, the raw ingredients a report needs later without recomputation — the event, baseline/current node arrays, graph edges, edge impacts, the backend `scenarioView` (or `null` in Local fallback), the already-computed organic-stress-map role/reason/confidence data, the execution mode, and the propagation options in effect for that run.
+- `src/app.js` `renderShell`: gained a `propagationOptions` parameter (default `DEFAULT_PROPAGATION_OPTIONS`), threaded through to the history entry; the one Backend-mode call site now passes `scenarioResult.propagation.options`.
+- `index.html`: added `<script src="./src/reportExport.js" defer></script>` before `src/app.js`.
+- `tests/runHistory.test.ts`: its DOM harness now also loads `src/reportExport.js`, matching `index.html`'s script order. No assertions changed; all 9 tests still pass.
+- `README.md`: new "Exportable Scenario Report V0" section with a demo flow.
+- `CURRENT_STATE.md`: Current Build State bullet, updated test counts (36 JS + 32 backend), Handoff Status, and a new Session 12 Verification section.
+
+Report contents (fixed order, all sourced from the stored run snapshot, never recomputed): A. Report Header, B. Executive Snapshot, C. Scenario Inputs, D. Modeled Network State, E. Top Stressed Nodes, F. Cluster Summary, G. Causal Trace (explicitly labeled "modeled", not established causation), H. Event Feed, I. Baseline Comparison, J. Method and Limitations (fixed disclaimer text, including the no-investment-advice and no-buy/sell/hold language), K. Machine-Readable Appendix (the stored run snapshot as escaped, formatted JSON).
+
+Verification:
+
+- `npm run test:js`: 36/36 passed (21 prior unchanged + 15 new).
+- `npm run test:backend`: 32/32 passed, unchanged — no backend files were touched.
+- `node --check src/app.js`, `node --check src/reportExport.js`, `python -m py_compile backend/*.py`: all passed.
+- Backend mode (real `uvicorn` + `node server.mjs`, driven by a headless Chromium via Playwright): ran two different presets plus a hostile-string mapped event (`<script>alert("x")</script> port strike`); exported both the oldest and newest Run History rows; both downloaded files contained all 11 lettered sections in order, and the hostile-string file rendered `&lt;script&gt;alert(...)` as escaped text with no raw `<script>alert(` anywhere in the file.
+- Local fallback mode: stopped FastAPI, opened `index.html` directly via `file://` (no server at all); confirmed `Local fallback mode`; ran a preset; exported a row; captured zero non-`file://` network requests during the session; the downloaded file had no `<script src=`, no `<link>`, and no `http(s)://` references.
+- Reopened a downloaded report in a fresh, fully offline (`offline: true`) browser context: correct title, zero console/page errors, non-zero rendered height under emulated `print` media.
+
+Preserved:
+
+- No live data ingestion, external APIs, LLM analysis, database persistence, user accounts, or investment/buy/sell/hold language were introduced.
+- No scenario rerun, event re-mapping, or causal-trace recalculation occurs during export; Run History, the active scenario, and baseline state are all left unchanged by exporting.
+- No PDF-generation dependency was added; HTML remains the canonical V0 export format, printable via the browser's native Print → Save as PDF.
+
 ### Session 11B Fresh Clone Verification + Repo Hygiene
 
 Status: complete

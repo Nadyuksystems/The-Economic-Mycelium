@@ -5,6 +5,7 @@ import vm from "node:vm";
 
 const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
 const sampleDataSource = readFileSync(new URL("../src/sampleData.js", import.meta.url), "utf8");
+const reportExportSource = readFileSync(new URL("../src/reportExport.js", import.meta.url), "utf8");
 
 function makeDomHarness() {
   let html = "";
@@ -82,6 +83,7 @@ async function renderFallbackHarness() {
     }
   });
   vm.runInContext(sampleDataSource, context);
+  vm.runInContext(reportExportSource, context);
   vm.runInContext(appSource, context);
   await new Promise((resolve) => setImmediate(resolve));
   return { document, getHtml, elements, listeners, consoleErrors };

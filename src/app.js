@@ -485,7 +485,8 @@
       baselineStep,
       currentStep,
       scenarioResult.state === "scenario_applied",
-      scenarioResult.view
+      scenarioResult.view,
+      scenarioResult.propagation.options
     );
   }
 
@@ -743,7 +744,9 @@
     scenarioApplied,
     scenarioView,
     organicMap,
-    summary
+    summary,
+    edges,
+    propagationOptions
   ) {
     const source = classifyRunSource(scenarioApplied);
     const topStressedNodes = (summary.topNodes ?? []).slice(0, 4).map((node) => ({
@@ -815,7 +818,18 @@
       tracedEdges,
       baselineDeltas,
       lowImpactFlag: !organicMap.materialDownstreamPropagation,
-      nodeStress: Object.fromEntries(currentStep.nodes.map((node) => [node.id, node.stress]))
+      nodeStress: Object.fromEntries(currentStep.nodes.map((node) => [node.id, node.stress])),
+      // Exportable Scenario Report V0: the exact stored ingredients needed to
+      // build a report later without rerunning or reinterpreting this run.
+      executionMode: activeRuntimeMode,
+      event,
+      baselineNodes: baselineStep.nodes,
+      currentNodes: currentStep.nodes,
+      edges,
+      edgeImpacts: currentStep.edgeImpacts,
+      scenarioView: scenarioView ?? null,
+      organicMap,
+      propagationOptions
     };
   }
 
@@ -937,6 +951,7 @@
         <div class="run-history-list">
           ${runHistory.map((run) => renderRunHistoryRow(run, run.runId === currentRun.runId)).join("")}
         </div>
+        <p class="export-status" id="export-status" role="status" aria-live="polite"></p>
         <p class="manual-inputs-note">In-session memory only, cleared on reload. Not saved, not synced, not investment guidance.</p>
       </section>
     `;
@@ -950,12 +965,15 @@
       : run.topStressedNodes[0]?.label ?? "—";
 
     return `
-      <button class="run-history-row${selected}${current}" type="button" data-run-id="${run.runId}" ${isCurrent ? "disabled" : ""}>
-        <span class="run-history-label">${escapeHtml(run.label)}${isCurrent ? " (current)" : ""}</span>
-        <span class="run-history-meta">${titleCase(run.runSource)} · ${new Date(run.timestamp).toLocaleTimeString()}</span>
-        <span class="run-history-top">${escapeHtml(topLabel)}</span>
-        <span class="run-history-confidence">Conf ${typeof run.confidence === "number" ? formatStress(run.confidence) : "n/a"}</span>
-      </button>
+      <div class="run-history-item">
+        <button class="run-history-row${selected}${current}" type="button" data-run-id="${run.runId}" ${isCurrent ? "disabled" : ""}>
+          <span class="run-history-label">${escapeHtml(run.label)}${isCurrent ? " (current)" : ""}</span>
+          <span class="run-history-meta">${titleCase(run.runSource)} · ${new Date(run.timestamp).toLocaleTimeString()}</span>
+          <span class="run-history-top">${escapeHtml(topLabel)}</span>
+          <span class="run-history-confidence">Conf ${typeof run.confidence === "number" ? formatStress(run.confidence) : "n/a"}</span>
+        </button>
+        <button class="run-history-export" type="button" data-export-run-id="${run.runId}">Export report</button>
+      </div>
     `;
   }
 
@@ -1032,9 +1050,18 @@
     currentStep,
     scenarioApplied,
     scenarioView = null,
+    propagationOptions = DEFAULT_PROPAGATION_OPTIONS,
     shouldRecordRun = true
   ) {
-    lastRenderArgs = [baselineGraph, event, baselineStep, currentStep, scenarioApplied, scenarioView];
+    lastRenderArgs = [
+      baselineGraph,
+      event,
+      baselineStep,
+      currentStep,
+      scenarioApplied,
+      scenarioView,
+      propagationOptions
+    ];
     const summary = getRenderableSummary(currentStep.nodes, scenarioView);
     const stateLabel = scenarioApplied ? "Scenario applied" : "Baseline";
     const organicMap = buildOrganicStressMapModel(
@@ -1053,7 +1080,9 @@
       scenarioApplied,
       scenarioView,
       organicMap,
-      summary
+      summary,
+      baselineGraph.edges,
+      propagationOptions
     );
     const currentRun = shouldRecordRun
       ? recordRunHistory(historyEntryDraft)
@@ -2075,6 +2104,36 @@
         }
       });
     });
+
+    document.querySelectorAll("[data-export-run-id]").forEach((button) => {
+      button.addEventListener("click", () => {
+        exportRunReport(button.dataset.exportRunId);
+      });
+    });
+  }
+
+  // Exportable Scenario Report V0: read-only export of a stored run. This
+  // never reruns a scenario, never mutates run history, and never triggers
+  // a full re-render of the application shell.
+  function exportRunReport(runId) {
+    const statusEl = document.querySelector("#export-status");
+    const run = runHistory.find((candidate) => candidate.runId === runId);
+
+    if (!run) {
+      if (statusEl) statusEl.textContent = "Export failed: run not found in history.";
+      return;
+    }
+
+    const result = window.EconomicMyceliumReport?.downloadScenarioReport(run) ?? {
+      ok: false,
+      error: "Report export module is unavailable."
+    };
+
+    if (statusEl) {
+      statusEl.textContent = result.ok
+        ? `Exported ${result.filename}`
+        : `Export failed: ${result.error}`;
+    }
   }
 
   function bindNodeSelection(
