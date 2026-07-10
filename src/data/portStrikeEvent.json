@@ -1,0 +1,23 @@
+{
+  "id": "port-strike-v0",
+  "label": "Port strike and shipping shock",
+  "origin": "commodities",
+  "summary": "A local sample shock that starts in Commodities and Energy and flows into input-cost pressure.",
+  "description": "This event is a stylized global-shipping and port-disruption shock. It is not calibrated to live data and does not imply market-action guidance.",
+  "shocks": [
+    {
+      "nodeId": "commodities",
+      "shock": 55,
+      "delay": 0,
+      "duration": 2,
+      "note": "Port congestion and shipping delays raise broad commodity input-cost pressure."
+    },
+    {
+      "nodeId": "energy",
+      "shock": 40,
+      "delay": 0,
+      "duration": 2,
+      "note": "Shipping disruption compounds energy input-cost pressure alongside commodities."
+    }
+  ]
+}

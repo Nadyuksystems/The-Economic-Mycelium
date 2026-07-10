@@ -1,0 +1,12 @@
+{
+  "name": "economic-mycelium-v0",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "npm run test:js && npm run test:backend",
+    "test:js": "node --test tests/*.test.ts",
+    "test:backend": "python -m unittest discover -s tests -p \"*_test.py\""
+  }
+}

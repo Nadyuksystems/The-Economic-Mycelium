@@ -1,0 +1,2444 @@
+(() => {
+  const DEFAULT_PROPAGATION_OPTIONS = {
+    decay: 0.92,
+    sensitivity: 0.4,
+    steps: 2
+  };
+  const LOCAL_BACKEND_URL = "http://localhost:8000";
+  const BACKEND_FETCH_TIMEOUT_MS = 900;
+  const BACKEND_MODE = "backend";
+  const LOCAL_FALLBACK_MODE = "local_fallback";
+  const SCORE_MIN = 0;
+  const SCORE_MAX = 1;
+  const LEGACY_PERCENT_SCALE = 100;
+  const NORMALIZED_SCALE = 1;
+  const TRACE_MATERIAL_THRESHOLD = 0.01;
+  const MANUAL_INPUT_DEFINITIONS = [
+    ["rates_up", "Rates up"],
+    ["oil_price_up", "Oil price up"],
+    ["shipping_delay", "Shipping delay"],
+    ["consumer_demand_down", "Consumer demand down"],
+    ["labor_pressure_up", "Labor pressure up"]
+  ];
+  const SCENARIO_PRESETS = [
+    { id: "fed-rate-hike-v0", label: "Fed rate hike" },
+    { id: "port-strike-v0", label: "Port strike & shipping shock" },
+    { id: "risk-off-sentiment-v0", label: "Risk-off sentiment shock" }
+  ];
+  const UNKNOWN_EVENT_NOTICE = "No supported event-to-shock mapping detected.";
+  const EVENT_SHOCK_RULES = [
+    {
+      inputName: "shipping_delay",
+      keywords: new Set(["port", "ports", "dock", "docks", "strike", "strikes", "shipping", "freight", "container", "containers"]),
+      magnitude: 0.5,
+      description: "shipping and port-disruption pressure"
+    },
+    {
+      inputName: "oil_price_up",
+      keywords: new Set(["oil", "crude", "refinery", "refineries", "gasoline", "energy"]),
+      magnitude: 0.5,
+      description: "oil and energy input-cost pressure"
+    },
+    {
+      inputName: "rates_up",
+      keywords: new Set(["fed", "rate", "rates", "interest", "hike", "hikes", "tightening"]),
+      magnitude: 0.5,
+      description: "policy-rate tightening pressure"
+    },
+    {
+      inputName: "consumer_demand_down",
+      keywords: new Set(["consumer", "consumers", "spending", "demand", "retail", "weakness", "weaken", "weakens", "weakening"]),
+      magnitude: 0.5,
+      description: "consumer demand weakening"
+    },
+    {
+      inputName: "labor_pressure_up",
+      keywords: new Set(["labor", "labour", "wages", "wage", "shortage", "shortages", "hiring", "union", "unions"]),
+      magnitude: 0.5,
+      description: "labor market pressure"
+    }
+  ];
+  const EVENT_PRESET_RULES = [
+    {
+      presetId: "risk-off-sentiment-v0",
+      keywords: new Set(["volatility", "stress", "fear", "sentiment"]),
+      phrases: ["risk-off", "risk off", "bank stress", "credit fear"],
+      description: "broad risk-off sentiment and bank/credit stress"
+    }
+  ];
+  const EVENT_STOPWORDS = new Set([
+    "a", "an", "the", "after", "of", "in", "on", "at", "to", "for", "and", "or", "is", "are",
+    "was", "were", "with", "by", "from", "that", "this", "it", "its", "turn", "turns", "turned",
+    "signals", "signal", "another", "hits", "hit", "as"
+  ]);
+  const layout = {
+    rates: { x: 26, y: 18 },
+    liquidity: { x: 48, y: 16 },
+    inflation: { x: 68, y: 24 },
+    credit: { x: 39, y: 38 },
+    housing: { x: 22, y: 55 },
+    labor: { x: 58, y: 73 },
+    energy: { x: 82, y: 42 },
+    commodities: { x: 72, y: 58 },
+    consumer: { x: 48, y: 56 },
+    regional_banks: { x: 15, y: 34 },
+    homebuilders: { x: 30, y: 78 },
+    market_sentiment: { x: 78, y: 76 }
+  };
+
+  const RUN_HISTORY_LIMIT = 20;
+  const RUN_HISTORY_CHANGE_THRESHOLD = 0.005;
+  const NODE_CHANGED_SINCE_THRESHOLD = 0.02;
+
+  const app = document.querySelector("#app");
+  let selectedNodeId = "rates";
+  let selectedEdgeKey = null;
+  let activeGraph = null;
+  let activeEvent = null;
+  let activeRuntimeMode = LOCAL_FALLBACK_MODE;
+  let manualInputs = emptyManualInputs();
+  let selectedEventId = SCENARIO_PRESETS[0].id;
+  let eventInputText = "";
+  let lastEventMapping = null;
+  let runHistory = [];
+  let runCounter = 0;
+  let baselineRunSnapshot = null;
+  let selectedHistoryRunId = null;
+  let lastRenderArgs = null;
+
+  async function boot() {
+    if (!app) {
+      throw new Error("App root not found");
+    }
+
+    const data = await loadScenarioData();
+
+    if (!data?.graph || !data?.event) {
+      renderError("Local sample data was not loaded.");
+      return;
+    }
+
+    activeRuntimeMode = data.mode ?? LOCAL_FALLBACK_MODE;
+    activeGraph = normalizeGraph(data.graph);
+    activeEvent = normalizeEvent(data.event);
+    validateScenarioInput(activeGraph, activeEvent);
+
+    if (data.scenarioResult) {
+      renderScenarioResult(data.scenarioResult);
+      return;
+    }
+
+    renderLocalScenario(false);
+  }
+
+  async function loadScenarioData() {
+    const localData = window.economicMyceliumData;
+
+    if (window.location.protocol !== "http:" && window.location.protocol !== "https:") {
+      return localData;
+    }
+
+    try {
+      const scenarioResult = await fetchBackendJson("/scenario/reset", {
+        method: "POST"
+      });
+
+      return {
+        graph: scenarioResult.graph,
+        event: scenarioResult.event,
+        scenarioResult,
+        mode: BACKEND_MODE
+      };
+    } catch {
+      return {
+        graph: localData?.graph,
+        event: localData?.event,
+        mode: LOCAL_FALLBACK_MODE
+      };
+    }
+  }
+
+  async function fetchBackendJson(path, options = {}) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(
+      () => controller.abort(),
+      BACKEND_FETCH_TIMEOUT_MS
+    );
+
+    try {
+      const response = await fetch(`${LOCAL_BACKEND_URL}${path}`, {
+        ...options,
+        headers: {
+          "content-type": "application/json",
+          ...(options.headers ?? {})
+        },
+        signal: controller.signal
+      });
+
+      if (!response.ok) {
+        throw new Error(`Backend request failed: ${response.status}`);
+      }
+
+      return response.json();
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  async function renderScenario(scenarioApplied) {
+    selectedEdgeKey = null;
+    lastEventMapping = null;
+    if (scenarioApplied) {
+      manualInputs = readManualInputs();
+      selectedEventId = readSelectedEventId();
+    } else {
+      manualInputs = emptyManualInputs();
+      selectedEventId = SCENARIO_PRESETS[0].id;
+      eventInputText = "";
+      // Reset Baseline clears the active comparison selection but keeps
+      // run history intact, per Scenario Run History + Comparison V0.
+      selectedHistoryRunId = null;
+    }
+
+    if (activeRuntimeMode === BACKEND_MODE) {
+      try {
+        const scenarioResult = await fetchBackendJson(
+          scenarioApplied ? "/scenario/run" : "/scenario/reset",
+          {
+            method: "POST",
+            body: scenarioApplied ? JSON.stringify(buildScenarioRunPayload()) : undefined
+          }
+        );
+        renderScenarioResult(scenarioResult);
+        return;
+      } catch {
+        activeRuntimeMode = LOCAL_FALLBACK_MODE;
+      }
+    }
+
+    renderLocalScenario(scenarioApplied);
+  }
+
+  function renderLocalScenario(scenarioApplied) {
+    if (!activeGraph || !activeEvent) {
+      renderError("Local scenario data is unavailable.");
+      return;
+    }
+
+    const scenarioEvent = !scenarioApplied
+      ? activeEvent
+      : hasManualInputs(manualInputs)
+        ? buildManualScenarioEvent(manualInputs)
+        : getPresetEvent(selectedEventId);
+    const result = runStressPropagation(activeGraph, scenarioEvent);
+    const baselineStep = result.timeline[0];
+    const finalStep = result.timeline[result.timeline.length - 1];
+    const currentStep = scenarioApplied ? finalStep : baselineStep;
+
+    renderShell(activeGraph, scenarioEvent, baselineStep, currentStep, scenarioApplied);
+  }
+
+  function emptyManualInputs() {
+    return Object.fromEntries(
+      MANUAL_INPUT_DEFINITIONS.map(([name]) => [name, 0])
+    );
+  }
+
+  function readManualInputs() {
+    const values = emptyManualInputs();
+    document.querySelectorAll("[data-manual-input]").forEach((input) => {
+      const name = input.dataset.manualInput;
+      const value = Number(input.value);
+      if (Object.hasOwn(values, name) && Number.isFinite(value)) {
+        values[name] = roundScore(clampScore(value));
+      }
+    });
+    return values;
+  }
+
+  function hasManualInputs(inputs) {
+    return Object.values(inputs).some((value) => value > 0);
+  }
+
+  function readSelectedEventId() {
+    const select = document.querySelector("#scenario-preset");
+    const value = select?.value;
+    return SCENARIO_PRESETS.some((preset) => preset.id === value)
+      ? value
+      : SCENARIO_PRESETS[0].id;
+  }
+
+  function getPresetEvent(id) {
+    const preset = (window.economicMyceliumData?.events ?? []).find(
+      (event) => event.id === id
+    );
+    return preset ? normalizeEvent(preset) : activeEvent;
+  }
+
+  function buildScenarioRunPayload() {
+    return hasManualInputs(manualInputs)
+      ? { manual_inputs: manualInputs }
+      : { event_id: selectedEventId };
+  }
+
+  function buildManualScenarioEvent(inputs) {
+    const mappings = {
+      rates_up: ["rates", "Rates receive deterministic upward pressure from the manual rates_up input."],
+      oil_price_up: ["energy", "Energy receives deterministic input-cost pressure from the manual oil_price_up input."],
+      shipping_delay: ["commodities", "Commodities receive deterministic supply-friction pressure from the manual shipping_delay input."],
+      consumer_demand_down: ["consumer", "Consumer receives deterministic demand pressure from the manual consumer_demand_down input."],
+      labor_pressure_up: ["labor", "Labor receives deterministic pressure from the manual labor_pressure_up input."]
+    };
+    const activeNames = Object.keys(mappings).filter((name) => inputs[name] > 0);
+
+    return {
+      id: "manual-scenario-v0",
+      label: "Manual controlled scenario",
+      origin: "manual_inputs",
+      summary: `Manual deterministic inputs: ${activeNames.join(", ")}.`,
+      description: "A local deterministic scenario assembled from explicit manual inputs.",
+      confidence: 1,
+      shocks: activeNames.map((name) => ({
+        nodeId: mappings[name][0],
+        shock: inputs[name],
+        delay: 0,
+        duration: 1,
+        note: mappings[name][1]
+      }))
+    };
+  }
+
+  function tokenizeEventText(text) {
+    return text.toLowerCase().match(/[a-z']+/g) ?? [];
+  }
+
+  function mapEventTextLocal(text) {
+    const lowered = text.toLowerCase();
+    const tokenSet = new Set(tokenizeEventText(text));
+
+    const shockMatches = new Map();
+    EVENT_SHOCK_RULES.forEach((rule) => {
+      const hit = [...rule.keywords].filter((keyword) => tokenSet.has(keyword));
+      if (hit.length) shockMatches.set(rule.inputName, hit);
+    });
+
+    const presetMatches = new Map();
+    EVENT_PRESET_RULES.forEach((rule) => {
+      const keywordHit = [...rule.keywords].filter((keyword) => tokenSet.has(keyword));
+      const phraseHit = rule.phrases.filter((phrase) => lowered.includes(phrase));
+      const combined = [...new Set([...keywordHit, ...phraseHit])];
+      if (combined.length) presetMatches.set(rule.presetId, combined);
+    });
+
+    const mappedInputs = emptyManualInputs();
+    const mappingReasons = [];
+
+    EVENT_SHOCK_RULES.forEach((rule) => {
+      const hit = shockMatches.get(rule.inputName);
+      if (!hit) return;
+      mappedInputs[rule.inputName] = rule.magnitude;
+      mappingReasons.push(
+        `Matched terms [${[...hit].sort().map((word) => `'${word}'`).join(", ")}] to ${rule.inputName} (${rule.description}).`
+      );
+    });
+
+    let suggestedPresetId = null;
+    if (presetMatches.size) {
+      suggestedPresetId = [...presetMatches.entries()].sort((a, b) => b[1].length - a[1].length)[0][0];
+      const rule = EVENT_PRESET_RULES.find((candidate) => candidate.presetId === suggestedPresetId);
+      const hit = presetMatches.get(suggestedPresetId);
+      mappingReasons.push(
+        `Matched terms [${[...hit].sort().map((word) => `'${word}'`).join(", ")}] to scenario preset '${suggestedPresetId}' (${rule.description}).`
+      );
+    }
+
+    const matchedTermCount =
+      [...shockMatches.values()].reduce((total, hit) => total + hit.length, 0) +
+      [...presetMatches.values()].reduce((total, hit) => total + hit.length, 0);
+    const matched = shockMatches.size > 0 || presetMatches.size > 0;
+
+    let mappingConfidence = 0;
+    let interpretedEvent = UNKNOWN_EVENT_NOTICE;
+    let unsupportedTerms = [];
+
+    if (matched) {
+      mappingConfidence = Math.round(Math.min(0.95, 0.55 + 0.1 * (matchedTermCount - 1)) * 100) / 100;
+      const descriptions = EVENT_SHOCK_RULES.filter((rule) => shockMatches.has(rule.inputName)).map(
+        (rule) => rule.description
+      );
+      if (suggestedPresetId) {
+        const rule = EVENT_PRESET_RULES.find((candidate) => candidate.presetId === suggestedPresetId);
+        descriptions.push(rule.description);
+      }
+      interpretedEvent = `Interpreted event as: ${descriptions.join("; ")}.`;
+    } else {
+      unsupportedTerms = [...new Set([...tokenSet].filter((token) => !EVENT_STOPWORDS.has(token)))]
+        .sort()
+        .slice(0, 8);
+    }
+
+    return {
+      matched,
+      interpreted_event: interpretedEvent,
+      mapped_inputs: mappedInputs,
+      suggested_preset_id: suggestedPresetId,
+      mapping_confidence: mappingConfidence,
+      mapping_reasons: mappingReasons,
+      unsupported_terms: unsupportedTerms
+    };
+  }
+
+  async function runEventIngestion() {
+    const textarea = document.querySelector("#event-text-input");
+    const text = (textarea?.value ?? "").trim();
+
+    if (!text) {
+      return;
+    }
+
+    eventInputText = text;
+    selectedEdgeKey = null;
+    const manualOverride = readManualInputs();
+    const currentPresetId = readSelectedEventId();
+
+    if (activeRuntimeMode === BACKEND_MODE) {
+      try {
+        const result = await fetchBackendJson("/event/ingest", {
+          method: "POST",
+          body: JSON.stringify({
+            event_text: text,
+            selected_preset_id: currentPresetId,
+            manual_inputs: hasManualInputs(manualOverride) ? manualOverride : null
+          })
+        });
+        lastEventMapping = result.mapping;
+        manualInputs = manualOverride;
+        renderScenarioResult(result.scenario);
+        return;
+      } catch {
+        activeRuntimeMode = LOCAL_FALLBACK_MODE;
+      }
+    }
+
+    runLocalEventIngestion(text, manualOverride, currentPresetId);
+  }
+
+  function runLocalEventIngestion(text, manualOverride, currentPresetId) {
+    if (!activeGraph || !activeEvent) {
+      renderError("Local scenario data is unavailable.");
+      return;
+    }
+
+    const mapping = mapEventTextLocal(text);
+    lastEventMapping = mapping;
+    manualInputs = manualOverride;
+
+    const overrideActive = hasManualInputs(manualOverride);
+    const mappedActive = hasManualInputs(mapping.mapped_inputs);
+    // Only a preset explicitly chosen away from the default counts as an
+    // explicit fallback for unmapped text; the untouched default is
+    // indistinguishable from "nothing was chosen" and must not fabricate
+    // causality from text the parser could not interpret.
+    const explicitPresetFallback = Boolean(
+      currentPresetId && currentPresetId !== SCENARIO_PRESETS[0].id
+    );
+
+    if (!overrideActive && !mappedActive) {
+      if (mapping.suggested_preset_id) {
+        selectedEventId = mapping.suggested_preset_id;
+      } else if (explicitPresetFallback) {
+        selectedEventId = currentPresetId;
+      }
+    }
+
+    const scenarioEvent = overrideActive
+      ? buildManualScenarioEvent(manualOverride)
+      : mappedActive
+        ? buildManualScenarioEvent(mapping.mapped_inputs)
+        : mapping.suggested_preset_id
+          ? getPresetEvent(mapping.suggested_preset_id)
+          : explicitPresetFallback
+            ? getPresetEvent(currentPresetId)
+            : buildManualScenarioEvent(emptyManualInputs());
+
+    const result = runStressPropagation(activeGraph, scenarioEvent);
+    const baselineStep = result.timeline[0];
+    const finalStep = result.timeline[result.timeline.length - 1];
+
+    renderShell(activeGraph, scenarioEvent, baselineStep, finalStep, true);
+  }
+
+  function renderScenarioResult(scenarioResult) {
+    activeRuntimeMode = BACKEND_MODE;
+    activeGraph = normalizeGraph(scenarioResult.graph);
+    activeEvent = normalizeEvent(scenarioResult.event);
+
+    const baselineStep = scenarioResult.propagation.timeline[0];
+    const currentStep =
+      scenarioResult.propagation.timeline[
+        scenarioResult.propagation.timeline.length - 1
+      ];
+
+    renderShell(
+      activeGraph,
+      activeEvent,
+      baselineStep,
+      currentStep,
+      scenarioResult.state === "scenario_applied",
+      scenarioResult.view
+    );
+  }
+
+  function runStressPropagation(graph, event, options = {}) {
+    const resolvedOptions = { ...DEFAULT_PROPAGATION_OPTIONS, ...options };
+    const normalizedGraph = normalizeGraph(graph);
+    const normalizedEvent = normalizeEvent(event);
+    validateScenarioInput(normalizedGraph, normalizedEvent);
+    const timeline = [
+      {
+        step: 0,
+        label: "Baseline",
+        nodes: cloneNodes(normalizedGraph.nodes),
+        edgeImpacts: []
+      }
+    ];
+    let priorNodes = cloneNodes(normalizedGraph.nodes);
+
+    for (let step = 1; step <= resolvedOptions.steps; step += 1) {
+      const priorById = new Map(priorNodes.map((node) => [node.id, node]));
+      const edgeImpacts = getEdgeImpacts(
+        normalizedGraph.edges,
+        priorById,
+        step,
+        resolvedOptions.sensitivity
+      );
+      const nextNodes = priorNodes.map((node) => {
+        const weightedNeighborStress = edgeImpacts
+          .filter((edgeImpact) => edgeImpact.active && edgeImpact.target === node.id)
+          .reduce(
+            (total, edgeImpact) => total + edgeImpact.weightedNeighborStress,
+            0
+          );
+        const directShock = getDirectShockForStep(normalizedEvent, node.id, step);
+        const nextStress =
+          node.stress * resolvedOptions.decay +
+          directShock +
+          weightedNeighborStress * resolvedOptions.sensitivity -
+          node.resilience;
+
+        return {
+          ...node,
+          stress: roundScore(clampScore(nextStress))
+        };
+      });
+
+      timeline.push({
+        step,
+        label: `Propagation wave ${step}`,
+        nodes: nextNodes,
+        edgeImpacts
+      });
+
+      priorNodes = nextNodes;
+    }
+
+    return {
+      finalGraph: {
+        nodes: cloneNodes(priorNodes),
+        edges: normalizedGraph.edges.map((edge) => ({ ...edge }))
+      },
+      timeline,
+      options: resolvedOptions
+    };
+  }
+
+  function getDirectShockForStep(event, nodeId, step) {
+    const scale = getEventScale(event);
+
+    return event.shocks
+      .filter((shock) => shock.nodeId === nodeId)
+      .filter((shock) => {
+        const firstActiveStep = shock.delay + 1;
+        return step >= firstActiveStep && step < firstActiveStep + shock.duration;
+      })
+      .reduce((total, shock) => total + normalizeBoundedScore(shock.shock, scale), 0);
+  }
+
+  function getEdgeImpacts(edges, priorById, step, sensitivity) {
+    return edges.map((edge) => {
+      const sourceNode = priorById.get(edge.source);
+      const active = Boolean(sourceNode) && step >= edge.delay;
+      const multiplier = edge.direction === "relief" ? -1 : 1;
+      const weightedNeighborStress = active
+        ? (sourceNode?.stress ?? 0) * edge.weight * edge.confidence * multiplier
+        : 0;
+
+      return {
+        source: edge.source,
+        target: edge.target,
+        active,
+        weightedNeighborStress,
+        contribution: weightedNeighborStress * sensitivity,
+        delay: edge.delay,
+        relationship_type: edge.relationship_type,
+        confidence: edge.confidence,
+        explanation: edge.explanation
+      };
+    });
+  }
+
+  function getStressBand(stress) {
+    if (stress < 0.25) {
+      return "stable";
+    }
+
+    if (stress < 0.4) {
+      return "neutral";
+    }
+
+    if (stress < 0.6) {
+      return "elevated";
+    }
+
+    if (stress < 0.8) {
+      return "high";
+    }
+
+    return "extreme";
+  }
+
+  function summarizeStress(nodes) {
+    const averageStress =
+      nodes.reduce((total, node) => total + node.stress, 0) / nodes.length;
+    const sorted = [...nodes].sort((a, b) => b.stress - a.stress);
+    const distribution = sorted.reduce((counts, node) => {
+      const band = getStressBand(node.stress);
+      counts[band] = (counts[band] ?? 0) + 1;
+      return counts;
+    }, {});
+
+    return {
+      averageStress: roundScore(averageStress),
+      highestStressNode: sorted[0],
+      distribution,
+      topNodes: sorted.slice(0, 4)
+    };
+  }
+
+  function cloneNodes(nodes, scale = getNodeScale(nodes)) {
+    return nodes.map((node) => ({
+      ...node,
+      stress: normalizeBoundedScore(node.stress, scale),
+      liquidity: normalizeBoundedScore(node.liquidity, scale),
+      inflation_heat: normalizeBoundedScore(node.inflation_heat, scale),
+      credit_stress: normalizeBoundedScore(node.credit_stress, scale),
+      volatility: normalizeBoundedScore(node.volatility, scale),
+      growth_pressure: normalizeBoundedScore(node.growth_pressure, scale),
+      resilience: normalizeBoundedScore(node.resilience, scale),
+      evidence: [...node.evidence]
+    }));
+  }
+
+  function normalizeGraph(graph) {
+    const scale = getNodeScale(graph.nodes);
+
+    return {
+      nodes: cloneNodes(graph.nodes, scale),
+      edges: graph.edges.map((edge) => ({ ...edge }))
+    };
+  }
+
+  function normalizeEvent(event) {
+    const scale = getEventScale(event);
+
+    return {
+      ...event,
+      shocks: event.shocks.map((shock) => ({
+        ...shock,
+        shock: normalizeBoundedScore(shock.shock, scale)
+      }))
+    };
+  }
+
+  function validateScenarioInput(graph, event) {
+    if (!Array.isArray(graph.nodes) || graph.nodes.length === 0) {
+      throw new Error("Scenario graph must include at least one node.");
+    }
+
+    if (!Array.isArray(graph.edges)) {
+      throw new Error("Scenario graph must include an edge list.");
+    }
+
+    if (!Array.isArray(event.shocks)) {
+      throw new Error("Scenario event must include shock packets.");
+    }
+
+    const nodeIds = new Set(graph.nodes.map((node) => node.id));
+
+    if (nodeIds.size !== graph.nodes.length) {
+      throw new Error("Scenario graph contains duplicate node ids.");
+    }
+
+    graph.nodes.forEach((node) => {
+      if (!isNormalizedScore(node.stress) || !isNormalizedScore(node.resilience)) {
+        throw new Error(`Node ${node.id} has a stress score outside 0..1.`);
+      }
+    });
+
+    graph.edges.forEach((edge) => {
+      if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
+        throw new Error(`Edge ${edge.source}->${edge.target} references a missing node.`);
+      }
+    });
+
+    event.shocks.forEach((shock) => {
+      if (!nodeIds.has(shock.nodeId)) {
+        throw new Error(`Event shock references a missing node: ${shock.nodeId}.`);
+      }
+    });
+  }
+
+  // Scenario Run History + Comparison V0: in-session analytical memory only.
+  // No database, no accounts, no live data, no AI analysis, no prediction,
+  // and no investment advice — a deterministic, browser-memory run log.
+  function classifyRunSource(scenarioApplied) {
+    if (!scenarioApplied) return "default";
+    if (hasManualInputs(manualInputs)) return "manual";
+    if (lastEventMapping) return "event-mapped";
+    return "preset";
+  }
+
+  function buildRunLabel(source, event) {
+    if (source === "manual") return "Manual inputs";
+    if (source === "event-mapped") {
+      const trimmed =
+        eventInputText.length > 42 ? `${eventInputText.slice(0, 39)}...` : eventInputText;
+      return `Event: ${trimmed || "(untitled)"}`;
+    }
+    if (source === "preset") {
+      const preset = SCENARIO_PRESETS.find((candidate) => candidate.id === selectedEventId);
+      return preset ? `Preset: ${preset.label}` : event.label;
+    }
+    return "Baseline";
+  }
+
+  function buildLocalBaselineDeltas(baselineNodes, currentNodes) {
+    const baselineById = new Map(baselineNodes.map((node) => [node.id, node]));
+    return currentNodes
+      .map((node) => {
+        const baseline = baselineById.get(node.id);
+        return {
+          nodeId: node.id,
+          label: node.label,
+          change: roundScore(node.stress - (baseline?.stress ?? node.stress))
+        };
+      })
+      .filter((delta) => Math.abs(delta.change) >= RUN_HISTORY_CHANGE_THRESHOLD);
+  }
+
+  function buildRunHistoryEntry(
+    event,
+    baselineStep,
+    currentStep,
+    scenarioApplied,
+    scenarioView,
+    organicMap,
+    summary
+  ) {
+    const source = classifyRunSource(scenarioApplied);
+    const topStressedNodes = (summary.topNodes ?? []).slice(0, 4).map((node) => ({
+      id: node.id,
+      label: node.label,
+      stress: node.stress
+    }));
+    const clusterResponses = scenarioView?.cluster_stress_summary?.length
+      ? scenarioView.cluster_stress_summary.map((cluster) => {
+          const traceCluster = scenarioView.causal_trace?.clusters?.find(
+            (candidate) => candidate.cluster === cluster.cluster
+          );
+          return {
+            cluster: cluster.cluster,
+            averageStress: cluster.average_stress,
+            response: traceCluster?.response ?? "stable"
+          };
+        })
+      : getLocalClusterChanges(baselineStep.nodes, currentStep.nodes).map((cluster) => ({
+          cluster: cluster.cluster,
+          averageStress: roundScore(cluster.current / cluster.count),
+          response: cluster.response
+        }));
+    const baselineDeltas = scenarioView?.baseline_changes?.length
+      ? scenarioView.baseline_changes.map((change) => ({
+          nodeId: change.node_id,
+          label: change.label,
+          change: change.change
+        }))
+      : buildLocalBaselineDeltas(baselineStep.nodes, currentStep.nodes);
+    const tracedEdges = [...organicMap.edges.entries()]
+      .filter(([, mapEdge]) => mapEdge.role === "traced")
+      .map(([key, mapEdge]) => ({
+        key,
+        contribution: roundScore(mapEdge.contribution),
+        confidence: mapEdge.confidence
+      }));
+    const rootShocks = event.shocks.map((shock) => ({
+      nodeId: shock.nodeId,
+      shock: shock.shock
+    }));
+    const directNodeIds = [...organicMap.nodes.values()]
+      .filter((mapNode) => mapNode.role === "direct" || mapNode.role === "root")
+      .map((mapNode) => mapNode.node.id);
+    const downstreamNodeIds = [...organicMap.nodes.values()]
+      .filter((mapNode) => mapNode.role === "downstream")
+      .map((mapNode) => mapNode.node.id);
+
+    return {
+      runSource: source,
+      label: buildRunLabel(source, event),
+      eventText: source === "event-mapped" ? eventInputText : null,
+      selectedPresetId: source === "preset" ? selectedEventId : null,
+      manualInputs: source === "manual" ? { ...manualInputs } : null,
+      mappedEventInputs: lastEventMapping ? { ...lastEventMapping.mapped_inputs } : null,
+      eventId: event.id,
+      eventLabel: event.label,
+      scenarioApplied,
+      confidence: typeof event.confidence === "number" ? event.confidence : null,
+      topStressedNodes,
+      causalTraceSummary: {
+        rootShocks,
+        directNodeIds,
+        downstreamNodeIds,
+        materialDownstreamPropagation: organicMap.materialDownstreamPropagation,
+        propagationNotice: organicMap.propagationNotice
+      },
+      clusterResponses,
+      tracedEdges,
+      baselineDeltas,
+      lowImpactFlag: !organicMap.materialDownstreamPropagation,
+      nodeStress: Object.fromEntries(currentStep.nodes.map((node) => [node.id, node.stress]))
+    };
+  }
+
+  function recordRunHistory(partialEntry) {
+    runCounter += 1;
+    const entry = {
+      ...partialEntry,
+      runId: `run-${runCounter}`,
+      timestamp: new Date().toISOString()
+    };
+    runHistory = [entry, ...runHistory].slice(0, RUN_HISTORY_LIMIT);
+    if (entry.runSource === "default" || !baselineRunSnapshot) {
+      baselineRunSnapshot = entry;
+    }
+    return entry;
+  }
+
+  function diffByKey(currentItems, otherItems, keyFn, valueFn, threshold = RUN_HISTORY_CHANGE_THRESHOLD) {
+    const currentMap = new Map(currentItems.map((item) => [keyFn(item), valueFn(item)]));
+    const otherMap = new Map(otherItems.map((item) => [keyFn(item), valueFn(item)]));
+    const keys = new Set([...currentMap.keys(), ...otherMap.keys()]);
+    const changes = [];
+
+    keys.forEach((key) => {
+      const hasCurrent = currentMap.has(key);
+      const hasOther = otherMap.has(key);
+      const currentValue = currentMap.get(key);
+      const otherValue = otherMap.get(key);
+
+      if (hasCurrent && !hasOther) {
+        changes.push({ key, status: "added", before: null, after: currentValue, delta: currentValue });
+      } else if (!hasCurrent && hasOther) {
+        changes.push({ key, status: "removed", before: otherValue, after: null, delta: -otherValue });
+      } else if (Math.abs(currentValue - otherValue) >= threshold) {
+        changes.push({
+          key,
+          status: "changed",
+          before: otherValue,
+          after: currentValue,
+          delta: roundScore(currentValue - otherValue)
+        });
+      }
+    });
+
+    return changes.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  }
+
+  function mappedInputEntries(mapped) {
+    const values = mapped ?? emptyManualInputs();
+    return MANUAL_INPUT_DEFINITIONS.map(([name]) => ({ id: name, value: values[name] ?? 0 }));
+  }
+
+  function buildRunComparison(currentRun, otherRun) {
+    if (!otherRun || otherRun.runId === currentRun.runId) return null;
+
+    const changedShocks = diffByKey(
+      currentRun.causalTraceSummary.rootShocks,
+      otherRun.causalTraceSummary.rootShocks,
+      (shock) => shock.nodeId,
+      (shock) => shock.shock
+    );
+    const changedMappedInputs = diffByKey(
+      mappedInputEntries(currentRun.mappedEventInputs),
+      mappedInputEntries(otherRun.mappedEventInputs),
+      (input) => input.id,
+      (input) => input.value
+    );
+    const changedTopNodes = diffByKey(
+      currentRun.topStressedNodes,
+      otherRun.topStressedNodes,
+      (node) => node.id,
+      (node) => node.stress
+    );
+    const changedEdges = diffByKey(
+      currentRun.tracedEdges,
+      otherRun.tracedEdges,
+      (edge) => edge.key,
+      (edge) => edge.contribution
+    );
+    const changedClusters = diffByKey(
+      currentRun.clusterResponses,
+      otherRun.clusterResponses,
+      (cluster) => cluster.cluster,
+      (cluster) => cluster.averageStress
+    );
+    const confidenceDifference =
+      typeof currentRun.confidence === "number" && typeof otherRun.confidence === "number"
+        ? roundScore(currentRun.confidence - otherRun.confidence)
+        : null;
+
+    let calmNotice = null;
+    if (currentRun.lowImpactFlag && !otherRun.lowImpactFlag) {
+      calmNotice = `${currentRun.label} is calm with no material downstream propagation, while ${otherRun.label} shows material propagation across ${otherRun.causalTraceSummary.downstreamNodeIds.length} node(s).`;
+    } else if (!currentRun.lowImpactFlag && otherRun.lowImpactFlag) {
+      calmNotice = `${otherRun.label} is calm with no material downstream propagation, while ${currentRun.label} shows material propagation across ${currentRun.causalTraceSummary.downstreamNodeIds.length} node(s).`;
+    } else if (currentRun.lowImpactFlag && otherRun.lowImpactFlag) {
+      calmNotice = "Both runs are calm with no material downstream propagation.";
+    }
+
+    return {
+      otherRunId: otherRun.runId,
+      otherRunLabel: otherRun.label,
+      calmNotice,
+      changedShocks,
+      changedMappedInputs,
+      changedTopNodes,
+      changedEdges,
+      changedClusters,
+      confidenceDifference
+    };
+  }
+
+  function renderRunHistoryPanel(currentRun) {
+    if (!runHistory.length) return "";
+
+    return `
+      <section class="summary-block run-history-panel" aria-label="Run history">
+        <h2>Run History</h2>
+        <div class="run-history-list">
+          ${runHistory.map((run) => renderRunHistoryRow(run, run.runId === currentRun.runId)).join("")}
+        </div>
+        <p class="manual-inputs-note">In-session memory only, cleared on reload. Not saved, not synced, not investment guidance.</p>
+      </section>
+    `;
+  }
+
+  function renderRunHistoryRow(run, isCurrent) {
+    const selected = run.runId === selectedHistoryRunId ? " selected" : "";
+    const current = isCurrent ? " current" : "";
+    const topLabel = run.lowImpactFlag
+      ? "Calm / no propagation"
+      : run.topStressedNodes[0]?.label ?? "—";
+
+    return `
+      <button class="run-history-row${selected}${current}" type="button" data-run-id="${run.runId}" ${isCurrent ? "disabled" : ""}>
+        <span class="run-history-label">${escapeHtml(run.label)}${isCurrent ? " (current)" : ""}</span>
+        <span class="run-history-meta">${titleCase(run.runSource)} · ${new Date(run.timestamp).toLocaleTimeString()}</span>
+        <span class="run-history-top">${escapeHtml(topLabel)}</span>
+        <span class="run-history-confidence">Conf ${typeof run.confidence === "number" ? formatStress(run.confidence) : "n/a"}</span>
+      </button>
+    `;
+  }
+
+  function renderComparisonPanel(comparisons) {
+    const blocks = [];
+    if (comparisons.vsBaseline) blocks.push(renderComparisonBlock("Current vs Baseline", comparisons.vsBaseline));
+    if (comparisons.vsPrevious) blocks.push(renderComparisonBlock("Current vs Previous Run", comparisons.vsPrevious));
+    if (comparisons.vsSelected) {
+      blocks.push(
+        renderComparisonBlock(`Current vs Selected (${comparisons.vsSelected.otherRunLabel})`, comparisons.vsSelected)
+      );
+    }
+    if (comparisons.selectedVsBaseline) {
+      blocks.push(renderComparisonBlock("Selected Run vs Baseline", comparisons.selectedVsBaseline));
+    }
+
+    if (!blocks.length) return "";
+
+    return `
+      <section class="summary-block comparison-panel" aria-label="Scenario comparison">
+        <h2>Comparison</h2>
+        ${blocks.join("")}
+      </section>
+    `;
+  }
+
+  function renderComparisonBlock(title, comparison) {
+    return `
+      <div class="comparison-block">
+        <h3>${escapeHtml(title)}</h3>
+        ${comparison.calmNotice ? `<p class="trace-note">${escapeHtml(comparison.calmNotice)}</p>` : ""}
+        <div class="trace-counts">
+          <span>Confidence delta ${typeof comparison.confidenceDifference === "number" ? formatSignedStress(comparison.confidenceDifference) : "n/a"}</span>
+          <span>${comparison.changedTopNodes.length} node change(s)</span>
+          <span>${comparison.changedEdges.length} edge change(s)</span>
+          <span>${comparison.changedClusters.length} cluster change(s)</span>
+        </div>
+        ${renderChangeList("Changed root shocks", comparison.changedShocks)}
+        ${renderChangeList("Changed mapped inputs", comparison.changedMappedInputs)}
+        ${renderChangeList("Changed top stressed nodes", comparison.changedTopNodes)}
+        ${renderChangeList("Changed traced edges", comparison.changedEdges)}
+        ${renderChangeList("Changed cluster responses", comparison.changedClusters)}
+      </div>
+    `;
+  }
+
+  function renderChangeList(title, changes) {
+    if (!changes.length) return "";
+
+    return `
+      <div class="comparison-change-list">
+        <p class="comparison-change-title">${title}</p>
+        <ul>
+          ${changes
+            .map((change) => {
+              const detail =
+                change.status === "added"
+                  ? `added at ${formatStress(change.after)}`
+                  : change.status === "removed"
+                    ? `removed (was ${formatStress(change.before)})`
+                    : `${formatStress(change.before)} to ${formatStress(change.after)} (${formatSignedStress(change.delta)})`;
+              return `<li><strong>${escapeHtml(String(change.key))}</strong> ${detail}</li>`;
+            })
+            .join("")}
+        </ul>
+      </div>
+    `;
+  }
+
+  function renderShell(
+    baselineGraph,
+    event,
+    baselineStep,
+    currentStep,
+    scenarioApplied,
+    scenarioView = null,
+    shouldRecordRun = true
+  ) {
+    lastRenderArgs = [baselineGraph, event, baselineStep, currentStep, scenarioApplied, scenarioView];
+    const summary = getRenderableSummary(currentStep.nodes, scenarioView);
+    const stateLabel = scenarioApplied ? "Scenario applied" : "Baseline";
+    const organicMap = buildOrganicStressMapModel(
+      baselineGraph,
+      baselineStep.nodes,
+      currentStep,
+      event,
+      scenarioApplied,
+      scenarioView?.causal_trace
+    );
+
+    const historyEntryDraft = buildRunHistoryEntry(
+      event,
+      baselineStep,
+      currentStep,
+      scenarioApplied,
+      scenarioView,
+      organicMap,
+      summary
+    );
+    const currentRun = shouldRecordRun
+      ? recordRunHistory(historyEntryDraft)
+      : { ...(runHistory[0] ?? {}), ...historyEntryDraft };
+
+    const baselineRun =
+      baselineRunSnapshot && baselineRunSnapshot.runId !== currentRun.runId
+        ? baselineRunSnapshot
+        : null;
+    const previousRun =
+      runHistory.find((run) => run.runId !== currentRun.runId) ?? null;
+    const selectedRun = selectedHistoryRunId
+      ? runHistory.find((run) => run.runId === selectedHistoryRunId) ?? null
+      : null;
+
+    const comparisons = {
+      vsBaseline: baselineRun ? buildRunComparison(currentRun, baselineRun) : null,
+      vsPrevious: previousRun ? buildRunComparison(currentRun, previousRun) : null,
+      vsSelected:
+        selectedRun && selectedRun.runId !== currentRun.runId
+          ? buildRunComparison(currentRun, selectedRun)
+          : null,
+      selectedVsBaseline:
+        selectedRun && baselineRun && selectedRun.runId !== baselineRun.runId
+          ? buildRunComparison(selectedRun, baselineRun)
+          : null
+    };
+
+    const changedSinceSelectedIds = selectedRun
+      ? new Set(
+          currentStep.nodes
+            .filter(
+              (node) =>
+                Math.abs(
+                  node.stress - (selectedRun.nodeStress?.[node.id] ?? node.stress)
+                ) >= NODE_CHANGED_SINCE_THRESHOLD
+            )
+            .map((node) => node.id)
+        )
+      : new Set();
+
+    app.innerHTML = `
+      <aside class="macro-panel">
+        <div class="product-block">
+          <p class="eyebrow">Local V0 Prototype</p>
+          <h1>Economic Mycelium</h1>
+          <p class="system-note">Private macro stress research view. Sample data only. No market-action guidance.</p>
+        </div>
+
+        <section class="summary-block">
+          <h2>Scenario</h2>
+          <div class="scenario-controls">
+            <button class="command-button primary" id="run-scenario" type="button" ${scenarioApplied ? "disabled" : ""}>Run Scenario</button>
+            <button class="command-button" id="reset-baseline" type="button" ${scenarioApplied ? "" : "disabled"}>Reset Baseline</button>
+          </div>
+          ${renderScenarioPresetControl(scenarioApplied)}
+          ${renderManualInputControls(scenarioApplied)}
+          ${renderEventInputControl()}
+          <div class="metric-stack">
+            <div class="metric-row">
+              <span>Current event</span>
+              <strong>${event.label}</strong>
+            </div>
+            <div class="metric-row">
+              <span>View state</span>
+              <strong>${stateLabel}</strong>
+            </div>
+          </div>
+        </section>
+
+        ${renderRunHistoryPanel(currentRun)}
+
+        ${renderComparisonPanel(comparisons)}
+
+        <section class="summary-block">
+          <h2>Macro Summary</h2>
+          <div class="metric-stack">
+            <div class="metric-row">
+              <span>Average stress signal</span>
+              <strong>${formatStress(summary.averageStress)}</strong>
+            </div>
+            <div class="metric-row">
+              <span>Most pressured</span>
+              <strong>${summary.highestStressNode.label}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="summary-block">
+          <h2>Top Stressed Nodes</h2>
+          ${renderTopNodes(summary.topNodes)}
+        </section>
+
+        <section class="summary-block">
+          <h2>Clusters</h2>
+          ${renderClusterSummary(currentStep.nodes, scenarioView?.cluster_stress_summary)}
+        </section>
+
+        ${renderEventMappingPanel()}
+
+        ${renderExplainabilityPanel(
+          event,
+          baselineStep.nodes,
+          currentStep,
+          scenarioApplied,
+          scenarioView?.causal_trace
+        )}
+
+        <section class="summary-block">
+          <h2>Distribution</h2>
+          ${renderDistribution(summary.distribution)}
+        </section>
+      </aside>
+
+      <main class="map-panel">
+        <header class="map-header">
+          <div>
+            <p class="eyebrow">${stateLabel} Research View</p>
+            <h2>${event.summary}</h2>
+          </div>
+          <div class="mode-chip">${getRuntimeModeLabel()}</div>
+        </header>
+        <section class="graph-canvas organic-stress-map" aria-label="Organic stress map">
+          <div class="organic-map-heading">
+            <span>Organic Stress Map V0</span>
+            <span>${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
+          </div>
+          ${renderOrganicRegions(currentStep.nodes, organicMap)}
+          ${renderEdges(baselineGraph, currentStep, organicMap)}
+          <div class="node-layer">
+            ${currentStep.nodes.map((node) => renderNodeButton(node, organicMap, changedSinceSelectedIds)).join("")}
+          </div>
+          <div class="organic-map-legend" aria-label="Organic Stress Map legend">
+            <span><i class="legend-root"></i>Root shock</span>
+            <span><i class="legend-direct"></i>Direct impact</span>
+            <span><i class="legend-downstream"></i>Downstream</span>
+            <span><i class="legend-calm"></i>Calm / unaffected</span>
+          </div>
+          <div class="map-tooltip" id="map-tooltip" role="status">Hover or select a stress body or tendril for deterministic trace detail.</div>
+        </section>
+        <section class="event-feed">
+          <div class="event-feed-header">
+            <h2>Causal Paths</h2>
+            <span>${event.label}</span>
+          </div>
+          <div class="feed-items">
+            ${renderEventFeed(
+              event,
+              currentStep,
+              scenarioApplied,
+              scenarioView?.event_feed_entries
+            )}
+          </div>
+        </section>
+      </main>
+
+      <aside class="inspector-panel" id="inspector"></aside>
+    `;
+
+    bindScenarioControls();
+    bindRunHistoryControls();
+    bindNodeSelection(
+      baselineStep.nodes,
+      currentStep.nodes,
+      currentStep.edgeImpacts,
+      event,
+      scenarioApplied,
+      scenarioView,
+      organicMap
+    );
+    renderInspector(
+      baselineStep.nodes,
+      currentStep.nodes,
+      currentStep.edgeImpacts,
+      event,
+      scenarioApplied,
+      scenarioView,
+      organicMap
+    );
+  }
+
+  function getRuntimeModeLabel() {
+    return activeRuntimeMode === BACKEND_MODE
+      ? "Backend mode"
+      : "Local fallback mode";
+  }
+
+  function renderScenarioPresetControl(scenarioApplied) {
+    return `
+      <div class="scenario-preset" aria-label="Scenario preset">
+        <label>
+          <span>Scenario preset</span>
+          <select id="scenario-preset" ${scenarioApplied ? "disabled" : ""}>
+            ${SCENARIO_PRESETS.map(
+              (preset) => `<option value="${preset.id}" ${preset.id === selectedEventId ? "selected" : ""}>${preset.label}</option>`
+            ).join("")}
+          </select>
+        </label>
+        <p class="manual-inputs-note">Manual inputs below override the selected preset when any are nonzero.</p>
+      </div>
+    `;
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function renderEventInputControl() {
+    return `
+      <div class="event-input" aria-label="Manual event ingestion">
+        <label for="event-text-input">Describe an event</label>
+        <textarea id="event-text-input" rows="2" placeholder="e.g. Port strike hits West Coast shipping.">${escapeHtml(eventInputText)}</textarea>
+        <button class="command-button" id="map-run-event" type="button">Map &amp; Run Event</button>
+        <p class="manual-inputs-note">Deterministic keyword mapping only. Not live news, not AI analysis, not investment guidance.</p>
+      </div>
+    `;
+  }
+
+  function renderEventMappingPanel() {
+    if (!lastEventMapping) {
+      return "";
+    }
+
+    const mapping = lastEventMapping;
+    const mappedShocks = MANUAL_INPUT_DEFINITIONS.filter(([name]) => mapping.mapped_inputs[name] > 0).map(
+      ([name, label]) => `<span>${label}: ${formatStress(mapping.mapped_inputs[name])}</span>`
+    );
+
+    return `
+      <section class="summary-block event-mapping-panel" aria-label="Event mapping">
+        <h2>Event Mapping</h2>
+        <p class="trace-note">${escapeHtml(mapping.interpreted_event)}</p>
+        <div class="trace-counts">
+          <span>Confidence ${formatStress(mapping.mapping_confidence)}</span>
+          ${mapping.suggested_preset_id ? `<span>Preset suggestion: ${escapeHtml(mapping.suggested_preset_id)}</span>` : ""}
+        </div>
+        ${mappedShocks.length ? `<div class="event-mapping-shocks">${mappedShocks.join("")}</div>` : ""}
+        ${
+          mapping.mapping_reasons.length
+            ? `<ul class="event-mapping-reasons">${mapping.mapping_reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>`
+            : ""
+        }
+        ${
+          !mapping.matched
+            ? `<p class="trace-note">${escapeHtml(UNKNOWN_EVENT_NOTICE)}${mapping.unsupported_terms.length ? ` Unsupported terms: ${mapping.unsupported_terms.map(escapeHtml).join(", ")}.` : ""}</p>`
+            : ""
+        }
+      </section>
+    `;
+  }
+
+  function renderManualInputControls(scenarioApplied) {
+    return `
+      <div class="manual-inputs" aria-label="Manual scenario inputs">
+        <p class="manual-inputs-title">Manual inputs <span>0.00 to 1.00</span></p>
+        ${MANUAL_INPUT_DEFINITIONS.map(
+          ([name, label]) => `
+            <label>
+              <span>${label}</span>
+              <input data-manual-input="${name}" type="number" min="0" max="1" step="0.01" value="${manualInputs[name]}" ${scenarioApplied ? "disabled" : ""} />
+            </label>
+          `
+        ).join("")}
+        <p class="manual-inputs-note">Leave all values at 0 to run the default deterministic scenario.</p>
+      </div>
+    `;
+  }
+
+  function getRenderableSummary(nodes, scenarioView) {
+    if (!scenarioView) {
+      return summarizeStress(nodes);
+    }
+
+    return {
+      averageStress: scenarioView.stress_summary.average_stress,
+      highestStressNode: scenarioView.stress_summary.highest_stress_node,
+      distribution: scenarioView.stress_summary.distribution,
+      topNodes: scenarioView.top_stressed_nodes
+    };
+  }
+
+  function renderTopNodes(nodes) {
+    return `
+      <div class="ranked-list">
+        ${nodes
+          .map(
+            (node, index) => `
+              <div class="ranked-row">
+                <span>${index + 1}</span>
+                <strong>${node.label}</strong>
+                <em>${formatStress(node.stress)}</em>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderClusterSummary(nodes, backendClusters = null) {
+    const clusters = backendClusters?.length
+      ? backendClusters.map((cluster) => ({
+          cluster: cluster.cluster,
+          count: cluster.count,
+          averageStress: cluster.average_stress
+        }))
+      : [...nodes.reduce((groups, node) => {
+          const current = groups.get(node.cluster) ?? {
+            cluster: node.cluster,
+            count: 0,
+            stressTotal: 0
+          };
+          current.count += 1;
+          current.stressTotal += node.stress;
+          groups.set(node.cluster, current);
+          return groups;
+        }, new Map()).values()]
+          .map((cluster) => ({
+            ...cluster,
+            averageStress: roundScore(cluster.stressTotal / cluster.count)
+          }))
+          .sort((a, b) => b.averageStress - a.averageStress);
+
+    return `
+      <div class="cluster-list">
+        ${clusters
+          .map(
+            (cluster) => `
+              <div class="cluster-row">
+                <span>${titleCase(cluster.cluster)}</span>
+                <strong>${formatStress(cluster.averageStress)}</strong>
+                <em>${cluster.count} node${cluster.count === 1 ? "" : "s"}</em>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderExplainabilityPanel(
+    event,
+    baselineNodes,
+    currentStep,
+    scenarioApplied,
+    causalTrace = null
+  ) {
+    if (causalTrace) {
+      return renderBackendExplainabilityPanel(causalTrace, scenarioApplied);
+    }
+
+    if (!scenarioApplied) {
+      return `
+        <section class="summary-block explainability-panel" aria-label="Scenario explainability">
+          <h2>Explainability</h2>
+          <p class="trace-note">Baseline state is active. Run the local sample scenario to trace its root shocks and transmission paths.</p>
+        </section>
+      `;
+    }
+
+    const directNodeIds = new Set(event.shocks.map((shock) => shock.nodeId));
+    const nodeById = new Map(currentStep.nodes.map((node) => [node.id, node]));
+    const counterfactual = runStressPropagation(activeGraph, {
+      ...event,
+      shocks: []
+    });
+    const counterfactualById = new Map(
+      counterfactual.finalGraph.nodes.map((node) => [node.id, node])
+    );
+    const attributableChanges = new Map(
+      currentStep.nodes.map((node) => [
+        node.id,
+        roundScore(node.stress - (counterfactualById.get(node.id)?.stress ?? node.stress))
+      ])
+    );
+    const downstreamIds = [
+      ...new Set(
+        currentStep.edgeImpacts
+          .filter(
+            (impact) =>
+              impact.active &&
+              Math.abs(impact.contribution) >= TRACE_MATERIAL_THRESHOLD &&
+              Math.abs(attributableChanges.get(impact.source) ?? 0) >= TRACE_MATERIAL_THRESHOLD &&
+              Math.abs(attributableChanges.get(impact.target) ?? 0) >= TRACE_MATERIAL_THRESHOLD
+          )
+          .map((impact) => impact.target)
+          .filter((nodeId) => !directNodeIds.has(nodeId))
+      )
+    ];
+    const leadingEdges = currentStep.edgeImpacts
+      .filter(
+        (impact) =>
+          impact.active &&
+          Math.abs(impact.contribution) >= TRACE_MATERIAL_THRESHOLD &&
+          Math.abs(attributableChanges.get(impact.source) ?? 0) >= TRACE_MATERIAL_THRESHOLD &&
+          Math.abs(attributableChanges.get(impact.target) ?? 0) >= TRACE_MATERIAL_THRESHOLD
+      )
+      .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution))
+      .slice(0, 2);
+    const clusterChanges = getLocalClusterChanges(baselineNodes, currentStep.nodes)
+      .filter((cluster) => Math.abs(cluster.change) >= 0.01)
+      .slice(0, 2);
+
+    return `
+      <section class="summary-block explainability-panel" aria-label="Scenario explainability">
+        <h2>Explainability</h2>
+        <p class="trace-note">Local fallback derives this trace from the same deterministic sample rules.</p>
+        <div class="trace-counts">
+          <span>${directNodeIds.size} direct</span>
+          <span>${downstreamIds.length} downstream</span>
+        </div>
+        <div class="trace-list">
+          ${event.shocks
+            .slice(0, 2)
+            .map((shock) => `<p><strong>Root: ${nodeById.get(shock.nodeId)?.label ?? shock.nodeId}</strong>${shock.note}</p>`)
+            .join("")}
+          ${leadingEdges
+            .map((impact) => `<p data-trace-edge="${impact.source}->${impact.target}"><strong>${nodeById.get(impact.source)?.label ?? impact.source} to ${nodeById.get(impact.target)?.label ?? impact.target}</strong>${impact.explanation} (${formatSignedStress(impact.contribution)})</p>`)
+            .join("")}
+          ${clusterChanges
+            .map((cluster) => `<p><strong>${titleCase(cluster.cluster)} ${cluster.response}</strong>${cluster.reason}</p>`)
+            .join("")}
+        </div>
+        ${
+          downstreamIds.length
+            ? renderLocalTraceComparison(baselineNodes, currentStep.nodes, event, leadingEdges)
+            : '<p class="trace-note">No material downstream propagation detected from this input.</p>'
+        }
+        ${renderEdgeContributionTable(
+          currentStep.edgeImpacts
+            .filter(
+              (impact) =>
+                impact.active && Math.abs(impact.contribution) >= TRACE_MATERIAL_THRESHOLD
+            )
+            .map((impact) => ({
+              source: impact.source,
+              target: impact.target,
+              sourceLabel: nodeById.get(impact.source)?.label ?? impact.source,
+              targetLabel: nodeById.get(impact.target)?.label ?? impact.target,
+              contribution: impact.contribution,
+              confidence: impact.confidence
+            }))
+        )}
+      </section>
+    `;
+  }
+
+  function renderBackendExplainabilityPanel(trace, scenarioApplied) {
+    if (!scenarioApplied || trace.state === "baseline") {
+      return `
+        <section class="summary-block explainability-panel" aria-label="Scenario explainability">
+          <h2>Explainability</h2>
+          <p class="trace-note">${trace.node_changes?.[0]?.reason ?? "Baseline state: no scenario shock or transmission wave was applied."}</p>
+        </section>
+      `;
+    }
+
+    const rootShocks = trace.root_shocks.slice(0, 2);
+    const leadingEdges = trace.edge_impacts
+      .filter((impact) => impact.active && impact.root_shock_ids.length > 0)
+      .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution))
+      .slice(0, 2);
+    const responsiveClusters = trace.clusters
+      .filter((cluster) => cluster.response !== "stable" && cluster.response !== "baseline")
+      .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
+      .slice(0, 2);
+    const traceNodes = new Map(
+      trace.node_changes.map((node) => [node.node_id, node.node_label])
+    );
+
+    return `
+      <section class="summary-block explainability-panel" aria-label="Scenario explainability">
+        <h2>Explainability</h2>
+        <div class="trace-counts">
+          <span>${trace.direct_node_ids.length} direct</span>
+          <span>${trace.downstream_node_ids.length} downstream</span>
+        </div>
+        <div class="trace-list">
+          ${rootShocks
+            .map((root) => `<p><strong>Root: ${root.node_label} · wave ${root.wave}</strong>${root.reason} Confidence ${formatStress(root.confidence)}.</p>`)
+            .join("")}
+          ${leadingEdges
+            .map((impact) => `<p data-trace-edge="${impact.source}->${impact.target}"><strong>${traceNodes.get(impact.source) ?? impact.source} to ${traceNodes.get(impact.target) ?? impact.target}</strong>${impact.reason} Confidence ${formatStress(impact.confidence)}.</p>`)
+            .join("")}
+          ${responsiveClusters
+            .map((cluster) => `<p><strong>${titleCase(cluster.cluster)} ${cluster.response}</strong>${cluster.reason} Confidence ${formatStress(cluster.confidence)}.</p>`)
+            .join("")}
+        </div>
+        ${
+          trace.propagation_notice
+            ? `<p class="trace-note">${trace.propagation_notice}</p>`
+            : ""
+        }
+        ${renderBackendTraceComparison(trace)}
+        ${renderEdgeContributionTable(
+          trace.edge_impacts
+            .filter((impact) => impact.active && impact.root_shock_ids.length > 0)
+            .map((impact) => ({
+              source: impact.source,
+              target: impact.target,
+              sourceLabel: traceNodes.get(impact.source) ?? impact.source,
+              targetLabel: traceNodes.get(impact.target) ?? impact.target,
+              contribution: impact.contribution,
+              confidence: impact.confidence
+            }))
+        )}
+      </section>
+    `;
+  }
+
+  function renderBackendTraceComparison(trace) {
+    const pathsByNode = new Map(
+      trace.paths.map((path) => [path.node_ids[path.node_ids.length - 1], path])
+    );
+    const rows = trace.node_changes
+      .filter((node) => node.classification === "direct" || node.classification === "downstream")
+      .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
+      .slice(0, 4)
+      .map((node) => ({
+        label: node.node_label,
+        baseline: node.baseline_stress,
+        current: node.current_stress,
+        change: node.change,
+        path: pathsByNode.get(node.node_id)?.node_ids.join(" to ") ?? "Direct input",
+        confidence: node.confidence,
+        reason: node.reason,
+        nodeId: node.node_id
+      }));
+    return renderTraceComparison(rows);
+  }
+
+  function renderLocalTraceComparison(baselineNodes, currentNodes, event, leadingEdges) {
+    const baselineById = new Map(baselineNodes.map((node) => [node.id, node]));
+    const nodeById = new Map(currentNodes.map((node) => [node.id, node]));
+    const directIds = new Set(event.shocks.map((shock) => shock.nodeId));
+    const candidateIds = [
+      ...directIds,
+      ...leadingEdges.map((impact) => impact.target)
+    ];
+    const rows = [...new Set(candidateIds)]
+      .map((nodeId) => {
+        const node = nodeById.get(nodeId);
+        const baseline = baselineById.get(nodeId);
+        const incoming = leadingEdges.find((impact) => impact.target === nodeId);
+        if (!node || !baseline) return null;
+        return {
+          label: node.label,
+          baseline: baseline.stress,
+          current: node.stress,
+          change: roundScore(node.stress - baseline.stress),
+          path: incoming ? `${incoming.source} to ${incoming.target}` : "Direct input",
+          confidence: incoming?.confidence ?? event.confidence ?? 1,
+          reason: incoming?.explanation ?? event.shocks.find((shock) => shock.nodeId === nodeId)?.note ?? "Deterministic local scenario input.",
+          nodeId
+        };
+      })
+      .filter(Boolean)
+      .slice(0, 4);
+    return renderTraceComparison(rows);
+  }
+
+  function renderEdgeContributionTable(edges) {
+    if (!edges.length) return "";
+    const rows = [...edges]
+      .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution))
+      .slice(0, 8);
+    const truncated = edges.length > rows.length;
+
+    return `
+      <div class="edge-contribution-table" aria-label="Edge contribution table">
+        <h3>Edge contributions</h3>
+        <div class="edge-contribution-row edge-contribution-head">
+          <span>Branch</span>
+          <span>Contribution</span>
+          <span>Confidence</span>
+        </div>
+        ${rows
+          .map(
+            (row) => `
+              <div class="edge-contribution-row" data-trace-edge="${row.source}->${row.target}">
+                <span>${row.sourceLabel} to ${row.targetLabel}</span>
+                <span>${formatSignedStress(row.contribution)}</span>
+                <span>${formatStress(row.confidence)}</span>
+              </div>
+            `
+          )
+          .join("")}
+        ${truncated ? `<p class="trace-note">Showing the ${rows.length} largest of ${edges.length} active material branches.</p>` : ""}
+      </div>
+    `;
+  }
+
+  function renderTraceComparison(rows) {
+    if (!rows.length) return "";
+    return `
+      <div class="trace-comparison">
+        <h3>Trace comparison</h3>
+        ${rows
+          .map(
+            (row) => `
+              <div class="trace-comparison-row" data-trace-node="${row.nodeId ?? ""}">
+                <strong>${row.label}</strong>
+                <span>Baseline ${formatStress(row.baseline)} · Scenario ${formatStress(row.current)} · Delta ${formatSignedStress(row.change)}</span>
+                <span>Path ${row.path} · Confidence ${formatStress(row.confidence)}</span>
+                <p>${row.reason}</p>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  function getLocalClusterChanges(baselineNodes, currentNodes) {
+    const baselineById = new Map(baselineNodes.map((node) => [node.id, node]));
+    const groups = currentNodes.reduce((result, node) => {
+      const group = result.get(node.cluster) ?? { cluster: node.cluster, baseline: 0, current: 0, count: 0 };
+      group.baseline += baselineById.get(node.id)?.stress ?? node.stress;
+      group.current += node.stress;
+      group.count += 1;
+      result.set(node.cluster, group);
+      return result;
+    }, new Map());
+
+    return [...groups.values()]
+      .map((group) => {
+        const change = roundScore(group.current / group.count - group.baseline / group.count);
+        const response = change >= 0.05 ? "amplified" : change > 0 ? "absorbed" : "dampened";
+        return {
+          ...group,
+          change,
+          response,
+          reason: `Average stress moved by ${formatSignedStress(change)} under the local deterministic scenario.`
+        };
+      })
+      .sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  }
+
+  function renderDistribution(distribution) {
+    const bands = ["stable", "neutral", "elevated", "high", "extreme"];
+
+    return `
+      <div class="distribution">
+        ${bands
+          .map(
+            (band) => `
+              <div class="distribution-row">
+                <span class="band-dot ${band}"></span>
+                <span>${titleCase(band)}</span>
+                <strong>${distribution[band] ?? 0}</strong>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  function buildOrganicStressMapModel(
+    graph,
+    baselineNodes,
+    currentStep,
+    event,
+    scenarioApplied,
+    causalTrace = null
+  ) {
+    const baselineById = new Map(baselineNodes.map((node) => [node.id, node]));
+    const nodeById = new Map(currentStep.nodes.map((node) => [node.id, node]));
+    const rootByNodeId = new Map(
+      (causalTrace?.root_shocks ?? []).map((root) => [root.node_id, root])
+    );
+    const directIds = new Set(
+      causalTrace?.direct_node_ids ?? event.shocks.map((shock) => shock.nodeId)
+    );
+    const downstreamIds = new Set(causalTrace?.downstream_node_ids ?? []);
+    const traceNodeById = new Map(
+      (causalTrace?.node_changes ?? []).map((node) => [node.node_id, node])
+    );
+    const traceEdgeByKey = new Map(
+      (causalTrace?.edge_impacts ?? []).map((edge) => [
+        `${edge.source}->${edge.target}`,
+        edge
+      ])
+    );
+    const impactByKey = new Map(
+      currentStep.edgeImpacts.map((impact) => [
+        `${impact.source}->${impact.target}`,
+        impact
+      ])
+    );
+
+    if (!causalTrace && scenarioApplied) {
+      const counterfactual = runStressPropagation(graph, { ...event, shocks: [] });
+      const counterfactualById = new Map(
+        counterfactual.finalGraph.nodes.map((node) => [node.id, node])
+      );
+      const attributableChanges = new Map(
+        currentStep.nodes.map((node) => [
+          node.id,
+          roundScore(node.stress - (counterfactualById.get(node.id)?.stress ?? node.stress))
+        ])
+      );
+      currentStep.edgeImpacts
+        .filter(
+          (impact) =>
+            impact.active &&
+            Math.abs(impact.contribution) >= TRACE_MATERIAL_THRESHOLD &&
+            Math.abs(attributableChanges.get(impact.source) ?? 0) >= TRACE_MATERIAL_THRESHOLD &&
+            Math.abs(attributableChanges.get(impact.target) ?? 0) >= TRACE_MATERIAL_THRESHOLD
+        )
+        .forEach((impact) => {
+          const key = `${impact.source}->${impact.target}`;
+          traceEdgeByKey.set(key, {
+            ...impact,
+            root_shock_ids: [],
+            reason: impact.explanation
+          });
+          if (!directIds.has(impact.target)) downstreamIds.add(impact.target);
+        });
+    }
+
+    const materialDownstreamPropagation =
+      causalTrace?.material_downstream_propagation ?? downstreamIds.size > 0;
+    const nodes = new Map(
+      currentStep.nodes.map((node) => {
+        const traceNode = traceNodeById.get(node.id);
+        const root = rootByNodeId.get(node.id);
+        const role = !scenarioApplied
+          ? "baseline"
+          : root
+            ? "root"
+            : directIds.has(node.id)
+              ? "direct"
+              : downstreamIds.has(node.id) && materialDownstreamPropagation
+                ? "downstream"
+                : "unaffected";
+        const baseline = baselineById.get(node.id)?.stress ?? node.stress;
+        const reason = traceNode?.reason ??
+          root?.reason ??
+          event.shocks.find((shock) => shock.nodeId === node.id)?.note ??
+          (role === "downstream"
+            ? "Material deterministic transmission reached this stress body."
+            : role === "unaffected" && scenarioApplied
+              ? "No material input-attributable downstream propagation reached this stress body."
+              : "Baseline state before scenario propagation.");
+
+        return [
+          node.id,
+          {
+            node,
+            baseline,
+            delta: traceNode?.change ?? roundScore(node.stress - baseline),
+            role,
+            reason,
+            confidence: traceNode?.confidence ?? root?.confidence ?? event.confidence ?? 1
+          }
+        ];
+      })
+    );
+
+    const edges = new Map(
+      graph.edges.map((edge) => {
+        const key = `${edge.source}->${edge.target}`;
+        const impact = impactByKey.get(key);
+        const traceEdge = traceEdgeByKey.get(key);
+        const source = nodeById.get(edge.source);
+        const target = nodeById.get(edge.target);
+        const traced = Boolean(traceEdge) && materialDownstreamPropagation;
+        return [
+          key,
+          {
+            edge,
+            impact,
+            role: traced ? "traced" : "quiet",
+            contribution: traceEdge?.contribution ?? impact?.contribution ?? 0,
+            reason: traceEdge?.reason ?? edge.explanation ?? "No material traced transmission in this view.",
+            confidence: traceEdge?.confidence ?? impact?.confidence ?? edge.confidence ?? 0,
+            source,
+            target
+          }
+        ];
+      })
+    );
+
+    return {
+      nodes,
+      edges,
+      materialDownstreamPropagation,
+      propagationNotice:
+        causalTrace?.propagation_notice ??
+        (scenarioApplied && !materialDownstreamPropagation
+          ? "No material downstream propagation detected from this input."
+          : null),
+      clusterResponses: new Map(
+        (causalTrace?.clusters ?? []).map((cluster) => [cluster.cluster, cluster])
+      )
+    };
+  }
+
+  function renderOrganicRegions(nodes, organicMap) {
+    const clusters = [...nodes.reduce((groups, node) => {
+      const position = layout[node.id] ?? { x: 50, y: 50 };
+      const group = groups.get(node.cluster) ?? { cluster: node.cluster, nodes: [], x: 0, y: 0 };
+      group.nodes.push(node);
+      group.x += position.x;
+      group.y += position.y;
+      groups.set(node.cluster, group);
+      return groups;
+    }, new Map()).values()];
+
+    return `
+      <div class="organic-region-layer" aria-hidden="true">
+        ${clusters.map((cluster) => {
+          const average = cluster.nodes.reduce((total, node) => total + node.stress, 0) / cluster.nodes.length;
+          const response = organicMap.clusterResponses.get(cluster.cluster);
+          const regionState = response?.response ?? (average >= 0.6 ? "amplified" : "stable");
+          const x = cluster.x / cluster.nodes.length;
+          const y = cluster.y / cluster.nodes.length;
+          const width = Math.min(38, 18 + cluster.nodes.length * 7);
+          return `<div class="organic-region ${regionState}" style="left:${x}%; top:${y}%; width:${width}%; height:${Math.max(24, width * 0.7)}%"><span>${titleCase(cluster.cluster)}</span></div>`;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function renderEdges(graph, currentStep, organicMap) {
+    const impactByKey = new Map(
+      currentStep.edgeImpacts.map((impact) => [
+        `${impact.source}->${impact.target}`,
+        impact
+      ])
+    );
+
+    return `
+      <svg class="edge-layer" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" class="arrow-head"></path>
+          </marker>
+        </defs>
+        ${graph.edges
+          .map((edge) => {
+            const source = layout[edge.source];
+            const target = layout[edge.target];
+            const impact = impactByKey.get(`${edge.source}->${edge.target}`);
+
+            if (!source || !target) {
+              return "";
+            }
+
+            const mapEdge = organicMap.edges.get(`${edge.source}->${edge.target}`);
+            const contribution = Math.max(0, mapEdge?.contribution ?? impact?.contribution ?? 0);
+            const width = Math.min(4.8, 0.8 + contribution * 18);
+            const opacity = impact?.active
+              ? Math.min(0.92, 0.28 + contribution * 3)
+              : 0.2;
+            const path = getCurvedPath(source, target);
+            const stressClass = mapEdge?.role === "traced"
+              ? "traced"
+              : contribution >= 0.12
+                ? "hot"
+                : contribution >= 0.06
+                  ? "warm"
+                  : "quiet";
+            const key = `${edge.source}->${edge.target}`;
+            const selected = key === selectedEdgeKey ? " selected" : "";
+
+            return `<path class="edge ${stressClass}${selected}" data-edge-key="${key}" d="${path}" style="stroke-width:${width}; opacity:${opacity}" marker-end="url(#arrow)" role="button" tabindex="0" aria-label="${mapEdge?.source?.label ?? edge.source} to ${mapEdge?.target?.label ?? edge.target}, ${mapEdge?.role === "traced" ? "traced transmission" : "no material traced transmission"}"></path>`;
+          })
+          .join("")}
+      </svg>
+    `;
+  }
+
+  function renderNodeButton(node, organicMap, changedSinceSelectedIds = new Set()) {
+    const position = layout[node.id] ?? { x: 50, y: 50 };
+    const band = getStressBand(node.stress);
+    const pressed = node.id === selectedNodeId ? "true" : "false";
+    const mapNode = organicMap.nodes.get(node.id);
+    const changedSinceSelected = changedSinceSelectedIds.has(node.id);
+
+    return `
+      <button
+        class="node-button ${band} role-${mapNode?.role ?? "unaffected"}${changedSinceSelected ? " changed-since-selected" : ""}"
+        data-node-id="${node.id}"
+        style="left:${position.x}%; top:${position.y}%"
+        aria-pressed="${pressed}"
+      >
+        <i class="node-role-marker" aria-hidden="true"></i>
+        <span>${node.label}</span>
+        <strong>${formatStress(node.stress)}</strong>
+        ${changedSinceSelected ? '<i class="changed-since-marker" aria-hidden="true" title="Changed since selected run">Δ</i>' : ""}
+      </button>
+    `;
+  }
+
+  function renderEventFeed(
+    event,
+    currentStep,
+    scenarioApplied,
+    backendEntries = null
+  ) {
+    if (backendEntries?.length) {
+      return renderBackendEventFeed(backendEntries);
+    }
+
+    const shockItems = event.shocks
+      .map((shock) => {
+        const node = currentStep.nodes.find(
+          (candidate) => candidate.id === shock.nodeId
+        );
+        const wave = shock.delay + 1;
+
+        return `
+          <article class="feed-item">
+            <span class="feed-wave">Wave ${wave}</span>
+            <div>
+              <strong>${node?.label ?? shock.nodeId}</strong>
+              <p>${shock.note}</p>
+            </div>
+            <span class="feed-stress">+${formatStress(shock.shock)}</span>
+          </article>
+        `;
+      })
+      .join("");
+
+    const branchItems = currentStep.edgeImpacts
+      .filter((impact) => impact.active && impact.contribution >= 0.06)
+      .sort((a, b) => b.contribution - a.contribution)
+      .slice(0, 4)
+      .map((impact) => {
+        const source = currentStep.nodes.find((node) => node.id === impact.source);
+        const target = currentStep.nodes.find((node) => node.id === impact.target);
+
+        return `
+          <article class="feed-item branch">
+            <span class="feed-wave">Causal path</span>
+            <div>
+              <strong>${source?.label ?? impact.source} to ${target?.label ?? impact.target}</strong>
+              <p>${impact.explanation}</p>
+            </div>
+            <span class="feed-stress">${formatSignedStress(impact.contribution)}</span>
+          </article>
+        `;
+      })
+      .join("");
+
+    if (!scenarioApplied) {
+      return `
+        <article class="feed-item">
+          <span class="feed-wave">Baseline</span>
+          <div>
+            <strong>No scenario wave applied</strong>
+            <p>Node values show the local sample graph before event propagation.</p>
+          </div>
+          <span class="feed-stress">0.00</span>
+        </article>
+      ` + shockItems;
+    }
+
+    return shockItems + branchItems;
+  }
+
+  function renderBackendEventFeed(entries) {
+    return entries
+      .map((entry) => {
+        const branchClass = entry.kind === "causal_path" ? " branch" : "";
+        const stressLabel =
+          entry.kind === "shock"
+            ? `+${formatStress(entry.stress_delta)}`
+            : formatSignedStress(entry.stress_delta);
+
+        return `
+          <article class="feed-item${branchClass}">
+            <span class="feed-wave">${entry.wave_label}</span>
+            <div>
+              <strong>${entry.title}</strong>
+              <p>${entry.body}</p>
+            </div>
+            <span class="feed-stress">${stressLabel}</span>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function bindScenarioControls() {
+    document.querySelector("#run-scenario")?.addEventListener("click", () => {
+      renderScenario(true).catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to run scenario");
+      });
+    });
+
+    document.querySelector("#reset-baseline")?.addEventListener("click", () => {
+      renderScenario(false).catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to reset scenario");
+      });
+    });
+
+    document.querySelector("#map-run-event")?.addEventListener("click", () => {
+      runEventIngestion().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to map and run event");
+      });
+    });
+  }
+
+  function bindRunHistoryControls() {
+    document.querySelectorAll(".run-history-row[data-run-id]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const runId = button.dataset.runId;
+        selectedHistoryRunId = selectedHistoryRunId === runId ? null : runId;
+        if (lastRenderArgs) {
+          renderShell(...lastRenderArgs, false);
+        }
+      });
+    });
+  }
+
+  function bindNodeSelection(
+    baselineNodes,
+    currentNodes,
+    edgeImpacts,
+    event,
+    scenarioApplied,
+    scenarioView = null,
+    organicMap = null
+  ) {
+    document.querySelectorAll(".node-button").forEach((button) => {
+      button.addEventListener("click", () => {
+        selectedNodeId = button.dataset.nodeId ?? selectedNodeId;
+        selectedEdgeKey = null;
+        document.querySelectorAll(".node-button").forEach((nodeButton) => {
+          nodeButton.setAttribute(
+            "aria-pressed",
+            String(nodeButton.dataset.nodeId === selectedNodeId)
+          );
+        });
+        renderInspector(
+          baselineNodes,
+          currentNodes,
+          edgeImpacts,
+          event,
+          scenarioApplied,
+          scenarioView,
+          organicMap
+        );
+        updateTraceSelection(selectedNodeId);
+      });
+      button.addEventListener("mouseenter", () => {
+        showMapNodeTooltip(organicMap?.nodes.get(button.dataset.nodeId));
+      });
+      button.addEventListener("focus", () => {
+        showMapNodeTooltip(organicMap?.nodes.get(button.dataset.nodeId));
+      });
+    });
+
+    document.querySelectorAll(".edge[data-edge-key]").forEach((edgeElement) => {
+      const selectEdge = () => {
+        selectedEdgeKey = edgeElement.dataset.edgeKey ?? null;
+        renderInspector(
+          baselineNodes,
+          currentNodes,
+          edgeImpacts,
+          event,
+          scenarioApplied,
+          scenarioView,
+          organicMap
+        );
+        updateTraceSelection(selectedEdgeKey);
+      };
+      edgeElement.addEventListener("click", selectEdge);
+      edgeElement.addEventListener("keydown", (keyboardEvent) => {
+        if (keyboardEvent.key === "Enter" || keyboardEvent.key === " ") {
+          keyboardEvent.preventDefault();
+          selectEdge();
+        }
+      });
+      edgeElement.addEventListener("mouseenter", () => {
+        showMapEdgeTooltip(organicMap?.edges.get(edgeElement.dataset.edgeKey));
+      });
+      edgeElement.addEventListener("focus", () => {
+        showMapEdgeTooltip(organicMap?.edges.get(edgeElement.dataset.edgeKey));
+      });
+    });
+  }
+
+  function renderInspector(
+    baselineNodes,
+    currentNodes,
+    edgeImpacts,
+    event,
+    scenarioApplied,
+    scenarioView = null,
+    organicMap = null
+  ) {
+    const inspector = document.querySelector("#inspector");
+    const selectedEdge = selectedEdgeKey ? organicMap?.edges.get(selectedEdgeKey) : null;
+
+    if (inspector && selectedEdge) {
+      inspector.innerHTML = renderOrganicEdgeInspector(selectedEdge);
+      return;
+    }
+    const node =
+      currentNodes.find((candidate) => candidate.id === selectedNodeId) ??
+      currentNodes[0];
+    const baselineNode =
+      baselineNodes.find((candidate) => candidate.id === node?.id) ?? node;
+    const backendChange = scenarioView?.baseline_changes?.find(
+      (change) => change.node_id === node.id
+    );
+
+    if (!inspector || !node || !baselineNode) {
+      return;
+    }
+
+    const band = getStressBand(node.stress);
+    const metrics = [
+      ["Stress signal", formatStress(node.stress)],
+      ["Baseline stress", formatStress(baselineNode.stress)],
+      [
+        "Macro pressure change",
+        formatSignedStress(backendChange?.change ?? node.stress - baselineNode.stress)
+      ],
+      ["Liquidity", formatStress(node.liquidity)],
+      ["Inflation heat", formatStress(node.inflation_heat)],
+      ["Credit stress", formatStress(node.credit_stress)],
+      ["Volatility", formatStress(node.volatility)],
+      ["Growth pressure", formatStress(node.growth_pressure)]
+    ];
+
+    inspector.innerHTML = `
+      <div class="inspector-heading">
+        <p class="eyebrow">Selected Node</p>
+        <h2>${node.label}</h2>
+        <span class="stress-pill ${band}">${titleCase(band)} stress</span>
+        <span class="cluster-pill">${titleCase(node.cluster)}</span>
+      </div>
+
+      <p class="node-description">${node.description}</p>
+
+      <div class="metric-grid">
+        ${metrics
+          .map(
+            ([label, value]) => `
+              <div class="metric-tile">
+                <span>${label}</span>
+                <strong>${value}</strong>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+
+      <section class="evidence-block">
+        <h3>Causal Path</h3>
+        ${renderCausalPath(
+          node,
+          currentNodes,
+          edgeImpacts,
+          event,
+          scenarioApplied,
+          scenarioView
+        )}
+      </section>
+
+      <section class="evidence-block">
+        <h3>Evidence</h3>
+        <ul>
+          ${node.evidence.map((item) => `<li>${item}</li>`).join("")}
+        </ul>
+      </section>
+    `;
+  }
+
+  function showMapNodeTooltip(mapNode) {
+    const tooltip = document.querySelector("#map-tooltip");
+    if (!tooltip || !mapNode) return;
+    tooltip.innerHTML = `<strong>${mapNode.node.label}</strong><span>${titleCase(mapNode.role)} · Stress ${formatStress(mapNode.node.stress)} · Delta ${formatSignedStress(mapNode.delta)} · Confidence ${formatStress(mapNode.confidence)}</span><p>${mapNode.reason}</p>`;
+  }
+
+  function showMapEdgeTooltip(mapEdge) {
+    const tooltip = document.querySelector("#map-tooltip");
+    if (!tooltip || !mapEdge) return;
+    tooltip.innerHTML = `<strong>${mapEdge.source?.label ?? mapEdge.edge.source} to ${mapEdge.target?.label ?? mapEdge.edge.target}</strong><span>${mapEdge.role === "traced" ? "Traced tendril" : "Untraced connection"} · Stress contribution ${formatSignedStress(mapEdge.contribution)} · Confidence ${formatStress(mapEdge.confidence)}</span><p>${mapEdge.reason}</p>`;
+  }
+
+  function updateTraceSelection(selectionKey) {
+    document.querySelectorAll("[data-trace-node], [data-trace-edge]").forEach((item) => {
+      const nodeMatch = item.dataset.traceNode === selectionKey;
+      const edgeMatch = item.dataset.traceEdge === selectionKey;
+      item.classList.toggle("trace-selected", nodeMatch || edgeMatch);
+    });
+  }
+
+  function renderOrganicEdgeInspector(mapEdge) {
+    const sourceLabel = mapEdge.source?.label ?? mapEdge.edge.source;
+    const targetLabel = mapEdge.target?.label ?? mapEdge.edge.target;
+    return `
+      <div class="inspector-heading">
+        <p class="eyebrow">Selected Tendril</p>
+        <h2>${sourceLabel} to ${targetLabel}</h2>
+        <span class="stress-pill ${mapEdge.role === "traced" ? "elevated" : "neutral"}">${mapEdge.role === "traced" ? "Traced transmission" : "No material trace"}</span>
+      </div>
+      <div class="metric-grid">
+        <div class="metric-tile"><span>Contribution</span><strong>${formatSignedStress(mapEdge.contribution)}</strong></div>
+        <div class="metric-tile"><span>Confidence</span><strong>${formatStress(mapEdge.confidence)}</strong></div>
+        <div class="metric-tile"><span>Relationship</span><strong>${titleCase(mapEdge.edge.relationship_type)}</strong></div>
+        <div class="metric-tile"><span>State</span><strong>${mapEdge.role === "traced" ? "Material path" : "Calm connection"}</strong></div>
+      </div>
+      <section class="evidence-block"><h3>Deterministic reason</h3><p class="causal-note">${mapEdge.reason}</p></section>
+    `;
+  }
+
+  function renderCausalPath(
+    node,
+    currentNodes,
+    edgeImpacts,
+    event,
+    scenarioApplied,
+    scenarioView = null
+  ) {
+    const backendPaths = scenarioView?.causal_paths?.filter(
+      (path) => path.node_id === node.id
+    );
+
+    if (backendPaths?.length) {
+      return renderBackendCausalPath(backendPaths, scenarioApplied);
+    }
+
+    if (!scenarioApplied) {
+      return `<p class="causal-note">Baseline state before scenario propagation.</p>`;
+    }
+
+    const directShocks = event.shocks.filter((shock) => shock.nodeId === node.id);
+    const sourceById = new Map(currentNodes.map((candidate) => [candidate.id, candidate]));
+    const incomingBranches = edgeImpacts
+      .filter((impact) => impact.active && impact.target === node.id)
+      .filter((impact) => Math.abs(impact.contribution) >= 0.01)
+      .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution))
+      .slice(0, 3);
+
+    const directItems = directShocks
+      .map(
+        (shock) => `
+          <li>
+            <strong>Direct scenario shock</strong>
+            <p>${shock.note}</p>
+            <span>+${formatStress(shock.shock)}</span>
+          </li>
+        `
+      )
+      .join("");
+
+    const branchItems = incomingBranches
+      .map((impact) => {
+        const source = sourceById.get(impact.source);
+
+        return `
+          <li>
+            <strong>${source?.label ?? impact.source} to ${node.label}</strong>
+            <p>${impact.explanation} Confidence ${formatStress(impact.confidence)}.</p>
+            <span>${formatSignedStress(impact.contribution)}</span>
+          </li>
+        `;
+      })
+      .join("");
+
+    if (!directItems && !branchItems) {
+      return `<p class="causal-note">No active causal path reached this node in the current scenario wave.</p>`;
+    }
+
+    return `<ul class="causal-list">${directItems}${branchItems}</ul>`;
+  }
+
+  function renderBackendCausalPath(paths, scenarioApplied) {
+    if (!scenarioApplied) {
+      const baselinePath = paths.find((path) => path.path_type === "baseline");
+      return `<p class="causal-note">${baselinePath?.explanation ?? "Baseline state before scenario propagation."}</p>`;
+    }
+
+    const pathItems = paths
+      .filter((path) => path.path_type !== "baseline")
+      .slice(0, 4)
+      .map(
+        (path) => `
+          <li>
+            <strong>${path.title}</strong>
+            <p>${path.explanation} Confidence ${formatStress(path.confidence)}.</p>
+            <span>${formatSignedStress(path.contribution)}</span>
+          </li>
+        `
+      )
+      .join("");
+
+    if (!pathItems) {
+      return `<p class="causal-note">No active causal path reached this node in the current scenario wave.</p>`;
+    }
+
+    return `<ul class="causal-list">${pathItems}</ul>`;
+  }
+
+  function getCurvedPath(source, target) {
+    const midX = (source.x + target.x) / 2;
+    const midY = (source.y + target.y) / 2;
+    const dx = target.x - source.x;
+    const dy = target.y - source.y;
+    const length = Math.max(1, Math.hypot(dx, dy));
+    const normalX = (-dy / length) * 4.5;
+    const normalY = (dx / length) * 4.5;
+
+    return `M ${source.x} ${source.y} Q ${midX + normalX} ${midY + normalY} ${target.x} ${target.y}`;
+  }
+
+  function titleCase(value) {
+    return value.replace(/_/g, " ").replace(/\b\w/g, (match) => match.toUpperCase());
+  }
+
+  function formatStress(value) {
+    return roundScore(value).toFixed(2);
+  }
+
+  function formatSignedStress(value) {
+    const rounded = roundScore(value);
+    const sign = rounded > 0 ? "+" : "";
+    return `${sign}${rounded.toFixed(2)}`;
+  }
+
+  function normalizeBoundedScore(value, scale) {
+    return roundScore(clampScore(normalizeScore(Number(value), scale)));
+  }
+
+  function normalizeScore(value, scale) {
+    return value / scale;
+  }
+
+  function getNodeScale(nodes) {
+    return nodes.some((node) =>
+      [
+        node.stress,
+        node.liquidity,
+        node.inflation_heat,
+        node.credit_stress,
+        node.volatility,
+        node.growth_pressure,
+        node.resilience
+      ].some((value) => value > SCORE_MAX)
+    )
+      ? LEGACY_PERCENT_SCALE
+      : NORMALIZED_SCALE;
+  }
+
+  function getEventScale(event) {
+    return event.shocks.some((shock) => shock.shock > SCORE_MAX)
+      ? LEGACY_PERCENT_SCALE
+      : NORMALIZED_SCALE;
+  }
+
+  function clampScore(value) {
+    return Math.max(SCORE_MIN, Math.min(SCORE_MAX, value));
+  }
+
+  function roundScore(value) {
+    return Math.round(value * 100) / 100;
+  }
+
+  function isNormalizedScore(value) {
+    return value >= SCORE_MIN && value <= SCORE_MAX;
+  }
+
+  function renderError(message) {
+    if (app) {
+      app.innerHTML = `<div class="loading error">${message}</div>`;
+    }
+  }
+
+  try {
+    boot().catch((error) => {
+      renderError(error instanceof Error ? error.message : "Failed to boot app");
+    });
+  } catch (error) {
+    renderError(error instanceof Error ? error.message : "Failed to boot app");
+  }
+})();

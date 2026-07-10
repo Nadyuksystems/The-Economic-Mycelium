@@ -1,0 +1,16 @@
+{
+  "id": "risk-off-sentiment-v0",
+  "label": "Risk-off sentiment shock",
+  "origin": "market_sentiment",
+  "summary": "A local sample shock that starts in Market Sentiment and flows into credit intermediation.",
+  "description": "This event is a stylized risk-appetite shock. It is not calibrated to live data and does not imply market-action guidance.",
+  "shocks": [
+    {
+      "nodeId": "market_sentiment",
+      "shock": 75,
+      "delay": 0,
+      "duration": 2,
+      "note": "Broad risk-off sentiment pressures the simplified macro graph."
+    }
+  ]
+}

@@ -1,0 +1,470 @@
+# Worklog
+
+This is the durable project trail for humans and agents. Keep entries concise, factual, and newest-first.
+
+## 2026-07-09 America/Phoenix
+
+### Session 11 Scenario Run History + Comparison V0
+
+Status: complete
+
+Changed:
+
+- Added in-session Scenario Run History + Comparison V0, entirely in `src/app.js` — no backend routes, no database, no auth, no localStorage/sessionStorage. History is a plain module-scope array (`runHistory`, capped at 20 entries) discarded on page reload.
+- Every real scenario render (initial load, Run Scenario, Reset Baseline, Map & Run Event) now records one history entry via `buildRunHistoryEntry`/`recordRunHistory`, hooked into the single `renderShell` render path so no call site changes were needed for the three existing entry points. Each entry stores: run id, timestamp, run source (`default`/`preset`/`manual`/`event-mapped`, classified with the same override priority as Manual Event Ingestion V0), event text or selected preset id or manual inputs (whichever applies), mapped event inputs, top stressed nodes, a causal-trace summary (root shocks, direct/downstream node ids, material-propagation flag, propagation notice), cluster responses, traced edges, baseline deltas, confidence, and a `lowImpactFlag` for calm/no-propagation runs.
+- Added a sidebar "Run History" panel listing recent runs (label, source, time, top affected node or "Calm / no propagation", confidence); clicking a non-current row selects it for comparison (toggle to deselect).
+- Added a "Comparison" panel computing deterministic pairwise diffs (`diffByKey`) between the current run and: the baseline run (kept in a separate `baselineRunSnapshot` so it survives history-list trimming), the chronologically previous run, and (when selected) the selected run plus selected-vs-baseline. Diffs cover changed root shocks, mapped inputs, top stressed nodes, traced edges, cluster responses, and a confidence delta — all derived only from already-stored fields, no new causal computation. When one compared run is calm and the other shows material propagation, an explicit sentence states that plainly instead of just a number.
+- Added an optional, minimal "changed since selected run" map marker: Organic Stress Map node bodies whose stress differs from the selected run's snapshot by at least `0.02` get a subtle outline and a small "Δ" badge. No new animation layer or map-state duplication — the current run's map stays primary.
+- Reset Baseline now clears the active comparison selection (`selectedHistoryRunId = null`) but preserves run history — chosen as the simpler of the two documented options, since history is meant to be a session-long research log. The reset itself is recorded as a new `default`-source run and becomes the new baseline reference.
+- Fixed a real honesty gap surfaced by this work while browser-testing Local fallback mode: the local sample event JSON fixtures (`src/data/*.json`) never set an event-level `confidence` field (only the backend model defaults it to `0.5`), so the new UI was displaying a fabricated-looking "Conf 0.00" instead of acknowledging the value is simply absent. Fixed by rendering `n/a` for any run whose event has no numeric `confidence`, in both the Run History row and the Comparison confidence-delta line.
+
+Preserved:
+
+- No live data, external APIs, LLM calls, database, persistence, or auth were added — run history lives only in the browser tab's memory for the current session.
+- No buy/sell or investment-advice language; the Run History panel note explicitly says "Not saved, not synced, not investment guidance."
+- Backend authority and Local fallback parity are both preserved and re-verified; `/scenario/run`, `/scenario/reset`, and `/event/ingest` contracts are unchanged.
+- Manual Event Ingestion V0 behavior (priority order, calm-on-unmapped, Event Mapping panel) is unchanged and re-verified.
+- Organic Stress Map behavior is unchanged for the current run; the new "changed since selected" marker is additive and only appears when a comparison run is selected.
+
+Verification:
+
+- `npm.cmd test` passed with 21 JavaScript tests (12 prior + 9 new in `tests/runHistory.test.ts`) and 32 backend tests (unchanged, since no backend files were touched this session).
+- `python -m unittest discover -s tests -p "*_test.py"` passed with 32 tests.
+- `node --check src/app.js` and `python -m compileall -q backend` passed.
+- Restricted-language scan over all changed files (`buy|sell|invest|trade|portfolio|allocat|short|long position|recommend`) returned no matches.
+- Verified in a real browser (Claude Code's browser preview tool) in both Backend mode and Local fallback mode: ran the default preset, then mapped three distinct events (`Port strike hits West Coast shipping.`, `Fed hikes interest rates again.`, `A cat sat on a mat.`); confirmed each was recorded with the correct source and label, confirmed the unmapped event stayed calm with an honest "Calm / no propagation" row and no fabricated causal trace, confirmed selecting a history row produced a full comparison (changed shocks/nodes/edges/clusters, confidence delta, and map markers), confirmed a calm-vs-material comparison stated the difference explicitly rather than just numerically, and confirmed Reset Baseline grew history (not cleared it) while collapsing the comparison panel to just "vs previous run." No console errors were captured in either mode across the full sequence.
+- The user has a private, empty GitHub repo (`marknadyuk-tech/The-Economic-Mycelium`) ready and asked whether it's ripe to push now or should wait for V1; no git operations were performed this session per the hard constraint, and no git repo currently exists in this project folder — left as an explicit open decision for the user.
+
+### Session 10 Manual Event Ingestion V0
+
+Status: complete
+
+Changed:
+
+- Added a deterministic, keyword-rule event-text-to-shock mapper (`backend/event_mapper.py`, `map_event_text`). It is a fixed lookup table only — no live data, no external calls, no LLM inference. Port/dock/strike/shipping/freight/container terms map to `shipping_delay`; oil/crude/refinery/gasoline/energy to `oil_price_up`; Fed/rate/interest/hike/tightening to `rates_up`; consumer/spending/demand/retail/weakness to `consumer_demand_down`; labor/wages/shortage/hiring/union to `labor_pressure_up`; risk-off/volatility/bank stress/credit fear to the existing `risk-off-sentiment-v0` preset.
+- Added the `EventMapping`, `EventIngestionRequest`, and `EventIngestionResult` contracts (`backend/contracts.py`) and a new `POST /event/ingest` route (`backend/main.py`) that maps `event_text` to shocks/preset, then runs the existing scenario engine and returns both the mapping detail and a full `ScenarioResult`.
+- Implemented the priority rule for what actually drives the resulting scenario: (1) explicit nonzero `manual_inputs`, (2) nonzero event-mapped inputs, (3) a mapping-suggested preset or an explicitly chosen **non-default** `selected_preset_id`, (4) otherwise a calm run with zero shocks. The non-default-preset caveat was added after browser testing surfaced a real bug: the frontend always sends whatever preset the dropdown currently holds (defaulting to `fed-rate-hike-v0`), and treating that default as an "explicit fallback choice" caused unmapped event text to silently run the Fed-rate-hike scenario instead of staying calm. Only a dropdown value other than the default can only have gotten there via a deliberate user action, so only that counts as explicit.
+- Added a parity JS port of the same keyword-rule table (`mapEventTextLocal` in `src/app.js`) so `Local fallback mode` produces identical mapping decisions without the backend, including the same non-default-preset caveat.
+- Added a "Describe an event" textarea and "Map & Run Event" button to the sidebar, plus an Event Mapping panel (interpreted event, confidence, mapped shocks, matched-term reasons, and an unsupported-terms notice when nothing matched). Both render in Backend and Local fallback mode and drive the existing scenario/causal-trace/Organic Stress Map rendering pipeline unchanged. User-entered event text is HTML-escaped before being re-rendered.
+- Explicit manual scenario inputs still take priority over event-mapped inputs when nonzero, matching the existing manual-input-overrides-preset behavior.
+
+Preserved:
+
+- No live data, external APIs, LLM calls, or macro-data ingestion were added — the mapper is a fixed dictionary lookup.
+- No buy/sell or investment-advice language.
+- No database, persistence, or git operations.
+- Backend authority and local fallback parity are both preserved; the existing `/scenario/run` and `/scenario/reset` contracts are unchanged.
+- Visualization continues to obey only the causal trace already returned by the scenario engine — Manual Event Ingestion V0 adds no new frontend causal logic, only a different way to select the same manual-input shocks or preset.
+
+Verification:
+
+- `npm.cmd test` passed with 12 JavaScript tests (4 new: Event Input UI markup, shipping-event mapping produces a material trace, unknown-event mapping stays calm, keyword-category constants present) and 32 backend tests (9 new: five keyword-category mapping tests, a risk-off-preset-suggestion test, an unknown-event no-fabrication test, and two route tests for the default-vs-non-default `selected_preset_id` fallback distinction).
+- `python -m unittest discover -s tests -p "*_test.py"` passed with 32 tests.
+- `node --check src/app.js` and `python -m compileall -q backend` passed.
+- Restricted-language scan over all changed files returned only expected negation/disclaimer matches (e.g. "no live data", "not an LLM", "no database").
+- Verified in a real browser (Claude Code's browser preview tool) in both Backend mode and Local fallback mode: `Port strike hits West Coast shipping.` mapped to `shipping_delay` and produced a `commodities`-rooted material causal trace and an updated Organic Stress Map; `Oil prices spike after refinery disruption.` mapped to `oil_price_up`; `Fed signals another rate hike.` mapped to `rates_up`; `Markets turn risk-off after bank stress.` selected the `risk-off-sentiment-v0` preset; `A cat sat on a mat.` produced "No supported event-to-shock mapping detected." and a calm map with no fabricated trace in both modes; an explicit nonzero manual `rates_up` input took priority over a simultaneously typed shipping event; Reset Baseline cleared the event textarea and mapping panel. No console errors were captured at any point. This browser pass is also what caught the default-preset-fallback bug described above — the initial implementation fabricated a Fed-rate-hike trace for unmapped text before the non-default-preset fix.
+
+### Session 9 V1 Polish: Dead Code Removal, Edge Contribution Table, Scenario Library
+
+Status: complete
+
+Changed:
+
+- Removed `src/app.ts`, a dead, fully-superseded early copy of the propagation runtime that was never referenced by `index.html` or any test. This was one of three duplicate propagation implementations flagged since Session 2; the remaining two (`src/stressEngine.ts` typed/tested engine, `src/app.js` browser runtime) stay separate by necessity — the browser runtime must keep working as a classic, module-less `<script>` for direct-open `file://` fallback, which cannot `import` from an ES module without either breaking that fallback (Chrome blocks ES module fetches over `file://`) or adding a build step; consolidating further was judged not worth that risk for a V0 prototype.
+- Added an Edge Contributions table to the Explainability panel (both Backend mode and Local fallback mode), rendering the largest active, material transmission branches (source, target, contribution, confidence) from the existing `causal_trace.edge_impacts` / local `edgeImpacts` data. No new engine logic — purely additive rendering. Edge selection in the Organic Stress Map now highlights the matching row in this table.
+- Added two new local sample scenario presets with genuinely distinct causal-trace shapes: `port-strike-v0` (roots: Commodities, Energy → downstream: Inflation) and `risk-off-sentiment-v0` (root: Market Sentiment → downstream: Credit). Both are purely positive/pressure shocks within the existing 0..1 clamp semantics — no engine changes were needed or made.
+- Extended the backend to load multiple event fixtures (`backend/sample_data.py` `EVENT_PATHS`); `GET /events` and `POST /scenario/run` (`event_id`) already had the contract scaffolding from Session 4, so only the loader needed to change.
+- Added a Scenario preset `<select>` in the sidebar, wired to `event_id` in Backend mode and to a new local `events` array in `src/sampleData.js` for Local fallback mode. Manual inputs, when any are nonzero, still take priority over the selected preset in both modes (verified). Resetting the baseline resets the preset selector back to Fed rate hike.
+
+Corrected:
+
+- `CURRENT_STATE.md`'s Session 8 Verification entry claimed edge selection highlighted the Trace Comparison row. Re-tested directly: that was a false positive from a prior node click's residual highlight state. Trace Comparison rows are keyed by node id and are not touched by edge selection; edge selection now correctly highlights the new Edge Contributions table row instead. `README.md`'s equivalent claim (present since Session 7) was fixed at the same time.
+- Also confirmed the browser preview tool's click-by-CSS-selector does not reliably land on SVG `<path>` strokes or on buttons immediately after certain async-driven re-renders; dispatching `.click()` directly via `preview_eval` was used instead for reliable verification going forward.
+
+Preserved:
+
+- FastAPI remains authoritative when available; direct-open `index.html` fallback is unchanged.
+- No live data, external APIs, LLM analysis, database, persistence, auth, 3D, or market-action functionality was added.
+- No node count or node-typing changes — still the same 12-node, 16-edge graph.
+
+Verification:
+
+- `npm.cmd test` passed with 8 JavaScript tests and 17 backend tests (5 new: scenario library shape, both new presets' distinct trace shapes, preset route selection, unknown-event-id 404).
+- `python -m unittest discover -s tests -p "*_test.py"` passed with 17 tests.
+- `node --check src/app.js` passed.
+- Verified in a real browser (Claude Code's browser preview tool) in both Backend mode and Local fallback mode: both new presets produce the exact predicted root/downstream node sets in the UI, matching a standalone propagation probe run beforehand; manual-input override still takes priority over a selected preset; Edge Contributions table renders and highlights correctly on edge selection; no console errors at any point.
+
+### Session 8 Browser Verification Closure
+
+Status: complete; no product files changed
+
+Verification:
+
+- Used Claude Code's browser preview tool (`mcp__Claude_Browser__*`), which can reach the workspace's own `localhost:5173`/`localhost:8000` — the exact capability Sessions 6, 7, and 7B lacked.
+- Started FastAPI and the frontend server, loaded the app in a real browser, and ran the full outstanding checklist from Sessions 6–7B in both Backend mode and Local fallback mode: initial render, manual scenario inputs (`rates_up=0.40`, `oil_price_up=0.30`), Reset Baseline, Organic Stress Map node/edge selection detail, low-impact calm-state behavior, and console-error capture.
+- All observed values matched Session 6's recorded expectations exactly (Rates `0.59`, Energy `0.50`, Homebuilders `0.50`, Housing `0.47`, 2 direct/5 downstream roots) in both modes, with no drift between Backend and Local fallback computation.
+- Confirmed the calm/no-material-propagation path directly against the backend contract with a sub-threshold input; verified the UI's number-input step rounds small values to 0.01, which sits at the material threshold — expected behavior, not a defect.
+- `npm.cmd test` (8 JS + 12 backend tests) and `python -m unittest discover -s tests -p "*_test.py"` (12 tests) passed with no regressions.
+- Stopped both servers after verification. Full detail in `CURRENT_STATE.md` Session 8 Verification.
+- Handoff status flipped from `OPEN` to `COMPLETE` — the browser-verification blocker carried since Session 6 is resolved.
+
+### Session 7B Browser Verification Closure Attempt
+
+Status: verification remains open; no product files changed
+
+Verification attempt:
+
+- Started FastAPI on port 8000 and the local frontend server on port 5173; both successfully listened before browser navigation.
+- The only available supported real-browser surface, Codex In-app Browser, returned `ERR_CONNECTION_REFUSED` for `http://127.0.0.1:5173` because it is isolated from workspace loopback.
+- Direct-opening `file:///C:/The%20Economic%20Mycelium%20Project/index.html` was blocked by that browser's URL-security policy. No Chrome browser surface was available.
+- Stopped FastAPI and the frontend server after the attempt.
+
+Remaining:
+
+- Repeat the specified Backend mode and Local fallback mode interaction checks, including manual-input map change, hover/selection inspector sync, reset restoration, low-impact calm rendering, and console capture, in a real browser that can access the workspace server and direct-open path.
+
+### Session 7 Organic Stress Map V0
+
+Status: implementation complete; interactive browser verification open
+
+Changed:
+
+- Replaced the flat graph treatment with Organic Stress Map V0 using the existing SVG/CSS stack: quiet organic cluster regions, stress bodies, material trace tendrils, role markers, and an explicit calm/low-propagation state.
+- Added a trace-display model in `src/app.js` that reads backend `causal_trace` fields when available. Local fallback derives display roles only from existing local event, propagation, final-wave edge impacts, and the existing materiality threshold; no causal scenario logic was added to the frontend.
+- Root shocks, direct nodes, downstream nodes, and unaffected nodes now have distinct visual states. Only material traced edges become tendrils; low-impact runs retain calm connections and do not imply downstream propagation.
+- Added hover detail for nodes and edges with name, stress/contribution, baseline delta where applicable, causal role, deterministic reason, and confidence. Node selection keeps the inspector active; edge selection uses that inspector for deterministic tendril detail and aligns relevant Trace comparison rows.
+- Added `tests/organicStressMap.test.ts`, including a direct-open local fallback runtime test that executes the actual browser script with local sample data.
+- Updated README and frontend/backend boundary documentation with the deterministic visualization boundary and research-safe statement.
+
+Preserved:
+
+- FastAPI is authoritative when available; `index.html` and direct-open local fallback remain intact.
+- No 3D engine, live data, external APIs, LLM analysis, persistence, auth, database work, or market-action guidance was added.
+
+Verification:
+
+- `npm.cmd test` passed with 8 JavaScript tests and 12 backend tests.
+- `python -m unittest discover -s tests -p "*_test.py"` passed with 12 tests.
+- `node --check src/app.js` and `python -m compileall -q backend` passed.
+- Local frontend returned HTTP 200 and FastAPI `/health` returned local-sample status while running.
+- Interactive browser checks are still open. The in-app browser cannot reach the workspace loopback address, the Chrome extension surface is unavailable, headless Edge stopped on a host graphics failure, and desktop Edge remained at its first-run surface. Repeat Backend mode, Local fallback mode, manual map change, low-impact calm state, reset, and console checks in a browser with workspace localhost access.
+
+### Session 6 Causal Trace Validation And Manual Scenario Inputs V0
+
+Status: complete
+
+Changed:
+
+- Added the explicit local-only `manual_inputs` request schema with `rates_up`, `oil_price_up`, `shipping_delay`, `consumer_demand_down`, and `labor_pressure_up`, each bounded to 0.00 through 1.00.
+- Preserved default behavior: omitting `manual_inputs` still runs the original Fed-rate-hike sample event.
+- Added deterministic manual event construction. Nonzero controls map to Rates, Energy, Commodities, Consumer, and Labor respectively; an explicitly empty manual input object produces an empty controlled scenario.
+- Strengthened causal trace construction with a no-shock counterfactual. Material downstream paths now require an input-attributable signal of at least `0.01` at both sides of the traced final-wave edge.
+- Added `material_downstream_propagation` and `propagation_notice` to the trace contract. Empty or sub-threshold runs do not invent downstream explanations and show `No material downstream propagation detected from this input.`
+- Added compact Manual inputs and Trace comparison UI in the existing sidebar. The comparison shows baseline, scenario, delta, path, confidence, and deterministic reason text.
+- Preserved local fallback with the same five-input mapping and local deterministic propagation. Its compact trace remains a browser-derived display rather than a second backend contract.
+- Added backend tests covering manual roots, direct/root connection, downstream path reachability, nonempty edge and cluster reasons, confidence bounds, baseline-delta math, low-impact integrity behavior, and route payloads.
+- Updated README and frontend/backend boundary documentation with engine-versus-trace-versus-manual-input layer separation and the future live-data/AI boundary.
+
+Preserved:
+
+- FastAPI remains authoritative whenever available.
+- `index.html` remains the entry point, and direct-open browser use remains local fallback.
+- No live data, external APIs, LLM analysis, database, persistence, auth, 3D, or market-action functionality was added.
+
+Verification:
+
+- `npm.cmd test` passed: 4 JavaScript tests and 12 backend tests.
+- `python -m unittest discover -s tests -p "*_test.py"` passed: 12 tests.
+- `node --check src/app.js` and `python -m compileall -q backend` passed.
+- Browser with FastAPI running showed `Backend mode`; manual `rates_up = 0.40` plus `oil_price_up = 0.30` produced Rates `0.59`, Energy `0.50`, two roots, five downstream nodes, cluster response, confidence, reasons, and Trace comparison. Reset returned Rates to `0.28` and cleared controls.
+- Browser after FastAPI stopped showed `Local fallback mode`; the same manual values produced Rates `0.59`, Energy `0.50`, and local roots, paths, and comparison rows. Reset returned Rates to `0.28` and cleared controls.
+- No browser console warnings or errors were captured.
+
+### Session 5 Causal Trace Engine V0 And Scenario Explainability
+
+### Session 5 Causal Trace Engine V0 And Scenario Explainability
+
+Status: complete
+
+Changed:
+
+- Added deterministic `view.causal_trace` to the backend `ScenarioViewModel` response contract.
+- Added root shocks, direct and downstream node classification, deterministic path order, final-wave edge trace details, cluster response, confidence values, and reason text for every trace item.
+- Kept the trace entirely local and deterministic from the graph, event packet, propagation state, and edge confidence.
+- Added the compact Explainability panel to the existing sidebar without redesigning the V0 interface.
+- Rendered the server trace in `Backend mode`; preserved a compact deterministic derivation in `Local fallback mode` and direct-open use.
+- Added causal trace contract tests for root shock, direct node, downstream node, edge transmission, cluster response, baseline trace, and route envelope.
+- Updated README demo instructions and the frontend/backend boundary document.
+
+Preserved:
+
+- FastAPI remains authoritative when available.
+- `index.html` remains the browser entry point and retains local fallback behavior.
+- No live data, external APIs, LLM analysis, investment guidance, 3D, or scenario-library expansion was added.
+
+Verification:
+
+- `npm.cmd test` passed: 4 JavaScript stress-engine tests and 9 backend tests.
+- `python -m unittest discover -s tests -p "*_test.py"` passed: 9 tests.
+- `node --check src/app.js` and `python -m compileall -q backend` passed.
+- Browser with FastAPI: showed `Backend mode`; scenario rendered Rates `1.00`, Homebuilders `0.71`, Housing `0.69`, Credit `0.57`; Explainability showed root shocks, edge reasons, cluster response, and confidence; no console errors.
+- Browser after FastAPI stopped: showed `Local fallback mode`; scenario Explainability rendered, and Reset Baseline restored Rates `0.28`; no console errors.
+- Restricted-language scan over changed implementation and documentation files returned no matches.
+
+## 2026-07-08 America/Phoenix
+
+### Session 4 Backend-Authoritative Scenario Execution
+
+Status: complete
+
+Changed:
+
+- Made FastAPI authoritative for scenario execution when available.
+- Extended `ScenarioResult` with a frontend-ready `view` payload containing current nodes, edges, edge impacts, event feed entries, top stressed nodes, cluster summaries, causal paths, confidence values, and baseline changes.
+- Updated `src/app.js` so initial HTTP load tries `POST /scenario/reset`.
+- Updated `Run Scenario` to call `POST /scenario/run` in backend mode.
+- Updated `Reset Baseline` to call `POST /scenario/reset` in backend mode.
+- Preserved local browser calculation when FastAPI is unavailable or `index.html` is opened directly.
+- Added visible `Backend mode` and `Local fallback mode` runtime indicators.
+- Added backend tests for expected V0 scenario output and reset baseline view state.
+- Updated the frontend/backend boundary docs and README.
+
+Preserved:
+
+- `index.html` remains the entry point.
+- Direct-open local fallback remains available.
+- Existing V0 UI layout and controls were not redesigned.
+- No live APIs, API keys, database, OpenBB, graph database, 3D/WebGL, or second prototype were added.
+- Research-safe non-advisory language was retained.
+
+Files changed:
+
+- `backend/contracts.py`
+- `backend/sample_data.py`
+- `backend/scenario.py`
+- `src/app.js`
+- `src/types.ts`
+- `tests/backend_contracts_test.py`
+- `README.md`
+- `docs/architecture/frontend-backend-boundary-v0.md`
+- `WORKLOG.md`
+- `CURRENT_STATE.md`
+
+Verification:
+
+- `npm.cmd test` passed with 4 stress-engine tests and 8 backend contract/route tests.
+- Backend tests passed separately with `python -m unittest discover -s tests -p "*_test.py"`.
+- FastAPI `/health` returned 200 with local-sample mode.
+- Browser check with FastAPI running loaded 12 nodes and showed `Backend mode`.
+- Browser `Run Scenario` in backend mode showed Rates `1.00`, Homebuilders `0.71`, Housing `0.69`, and Credit `0.57`.
+- Browser `Reset Baseline` in backend mode restored baseline view and Rates stress `0.28`.
+- Browser check after stopping FastAPI reloaded 12 nodes and showed `Local fallback mode`.
+- Browser `Run Scenario` and `Reset Baseline` still worked in fallback mode.
+- No browser console errors were captured in backend or fallback mode.
+
+How to run locally:
+
+- Frontend direct path: open `index.html`.
+- Frontend server: `npm.cmd start`, then open `http://localhost:5173`.
+- Backend: `python -m uvicorn backend.main:app --port 8000`.
+- Tests: `npm.cmd test`.
+
+Recommended Session 5:
+
+- Reduce duplicate scenario logic while preserving direct-open fallback.
+- Add a small local scenario selector with at least two additional sample events after the shared scenario contract is stable.
+
+### Session 3 Backend Boundary And Data Contracts
+
+Status: complete
+
+Added:
+
+- Minimal FastAPI backend package under `backend/`.
+- Pydantic data contracts for `EconomicNode`, `EconomicEdge`, `EconomicEvent`, `ScenarioResult`, `StressPropagationResult`, `EvidenceItem`, and `SourceProvenance`.
+- Local sample-data loader that reads the existing `src/data/*.json` fixtures and normalizes score fields to 0..1 at the backend boundary.
+- Mock/local backend routes:
+  - `GET /health`
+  - `GET /graph`
+  - `GET /events`
+  - `POST /scenario/run`
+  - `POST /scenario/reset`
+- Matching TypeScript contract names in `src/types.ts`.
+- Optional HTTP-only frontend fetch from `http://localhost:8000/graph` and `/events`, with fallback to `src/sampleData.js`.
+- Backend contract and route tests using Python `unittest`.
+- Boundary documentation at `docs/architecture/frontend-backend-boundary-v0.md`.
+- `requirements.txt` with `fastapi` and `uvicorn`.
+
+Preserved:
+
+- `index.html` remains the browser entry point.
+- Direct-open `index.html` still uses `src/sampleData.js`.
+- Existing frontend controls and stress-engine behavior are unchanged.
+- No live APIs, API keys, database, OpenBB, graph database, 3D/WebGL, or second prototype were added.
+- Research-safe non-advisory boundary language was retained.
+
+Files changed:
+
+- `backend/__init__.py`
+- `backend/contracts.py`
+- `backend/main.py`
+- `backend/sample_data.py`
+- `backend/scenario.py`
+- `tests/backend_contracts_test.py`
+- `src/types.ts`
+- `src/app.js`
+- `package.json`
+- `requirements.txt`
+- `README.md`
+- `docs/architecture/frontend-backend-boundary-v0.md`
+- `WORKLOG.md`
+- `CURRENT_STATE.md`
+
+Verification:
+
+- `npm.cmd test` passed with 4 stress-engine tests and 6 backend contract/route tests.
+- `python -m uvicorn backend.main:app --port 8000` startup probe returned `GET /health` status 200 with local-sample mode.
+- Browser check against the real `index.html` at `http://127.0.0.1:5173` loaded 12 nodes with no console errors.
+- Browser `Run Scenario` showed expected stressed nodes, including Rates `1.00`, Homebuilders `0.71`, Housing `0.69`, and Credit `0.57`.
+- Browser `Reset Baseline` restored the baseline view and Rates stress `0.28`.
+- Restricted advisory/action-language scan found no newly introduced restricted terms.
+
+How to run locally:
+
+- Frontend direct path: open `index.html`.
+- Frontend server: `npm.cmd start`, then open `http://localhost:5173`.
+- Backend: `python -m uvicorn backend.main:app --port 8000`.
+- Tests: `npm.cmd test`.
+
+Recommended Session 4:
+
+- Decide whether backend or frontend owns authoritative scenario execution before deeper integration.
+- If backend becomes authoritative, wire `Run Scenario` and `Reset Baseline` to `POST /scenario/run` and `POST /scenario/reset` while preserving direct-open fallback.
+- Add at least two more local sample events only after the ownership boundary is clear.
+
+## 2026-07-07 America/Phoenix
+
+### Session 2 V0 Audit And Stabilization
+
+Status: complete
+
+Audited:
+
+- `index.html` is the actual browser entry point.
+- `index.html` loads `src/styles.css`, `src/sampleData.js`, then `src/app.js`.
+- `src/app.js` contains real deterministic stress propagation logic for direct browser use.
+- `src/stressEngine.ts` contains the typed/tested propagation logic.
+- Existing nodes, edges, clusters, event shocks, decay, and causal branch explanations are represented.
+
+Broken or weak:
+
+- Runtime stress math used a 0 to 100 scale while Session 2 required 0 to 1 clamping.
+- The existing app auto-rendered the stressed scenario but did not provide a UI trigger/reset.
+- Causal explanations existed in the feed but the selected-node inspector did not show baseline-versus-scenario change or branch confidence.
+- Literal market-action terms appeared in boundary statements and one sample evidence note.
+
+Fixed:
+
+- Normalized runtime stress, shock, resilience, and score display to 0 to 1 while tolerating the legacy percent-style sample data.
+- Added deterministic `Run Scenario` and `Reset Baseline` controls to the existing V0.
+- Added top stressed nodes, cluster summaries, baseline stress, macro pressure change, and selected-node causal paths with confidence.
+- Added graph/event validation checks for missing nodes, duplicate node ids, missing edge endpoints, and bad shock targets.
+- Replaced unsafe market-action wording with research-safe boundary language.
+
+Files changed:
+
+- `src/app.js`
+- `src/styles.css`
+- `src/stressEngine.ts`
+- `src/types.ts`
+- `tests/stressEngine.test.ts`
+- `src/sampleData.js`
+- `src/data/economicGraph.json`
+- `src/data/fedRateHikeEvent.json`
+- `README.md`
+- `PROJECT_DOCTRINE.md`
+- `CODEX.md`
+- `CLAUDE.md`
+- `docs/architecture/blended-research-synthesis-v0.md`
+- `docs/stress-engine/v0-rules.md`
+- `WORKLOG.md`
+- `CURRENT_STATE.md`
+
+Verification:
+
+- `npm.cmd test` passed with 4 tests.
+- Browser check at `http://localhost:5173` loaded the existing `index.html` with 12 nodes and no console errors.
+- Clicking `Run Scenario` changed stress across Rates, Housing, Credit, Regional Banks, and Homebuilders.
+- Selecting Housing showed baseline stress, macro pressure change, direct shock, causal branch explanation, and confidence.
+- Clicking `Reset Baseline` restored baseline stress values.
+
+How to run locally:
+
+- Open `index.html` directly in a browser, or run `npm.cmd start` and open `http://localhost:5173`.
+- Run validation with `npm.cmd test`.
+
+Known limitations:
+
+- No live APIs, database, authentication, payments, 3D/WebGL, or production infrastructure.
+- Browser automation could not verify `file://` directly because that URL is blocked by the in-app browser policy; the same existing HTML was verified through the local server.
+- Direct browser runtime and typed test engine still duplicate the same propagation logic.
+
+Recommended Session 3:
+
+- Reduce runtime duplication by generating or sharing one local stress-engine implementation between the direct browser path and typed tests, without adding a build stack unless necessary.
+
+### Agent Handoff System
+
+Status: complete
+
+Added:
+
+- `WORKLOG.md` for chronological project memory.
+- `CURRENT_STATE.md` for open/complete/blocker handoff state.
+- Updated `AGENTS.md` with the read-before-work protocol.
+
+Reason:
+
+- Agents need a shared place to see what was just done, what is still open, and what must be completed before starting new work.
+
+### Doctrine And Architecture Docs
+
+Status: complete
+
+Added:
+
+- `docs/architecture/blended-research-synthesis-v0.md`
+- `PROJECT_DOCTRINE.md`
+- `AGENTS.md`
+- `CLAUDE.md`
+- `CODEX.md`
+
+Notes:
+
+- The full blended research synthesis lives only in `docs/architecture/blended-research-synthesis-v0.md`.
+- Root guidance files are short pointers and role guides.
+
+### V0 Stress Engine Prototype
+
+Status: complete
+
+Built:
+
+- Local-only 12-node economic graph.
+- Fed rate hike scenario.
+- Typed stress propagation engine.
+- Browser UI with macro summary, irregular node map, selected-node inspector, event feed, and visible branch stress.
+- Unit tests for propagation behavior.
+- Direct-open fallback with `src/sampleData.js` and `src/app.js`.
+
+Verification:
+
+- `node --test tests/*.test.ts` passed with 4 tests.
+- HTTP UI rendered with 12 nodes, 16 edges, no console errors.
+
+Known Constraints:
+
+- No real APIs.
+- No database.
+- No 3D/WebGL.
+- No market-action or financial-advice language.

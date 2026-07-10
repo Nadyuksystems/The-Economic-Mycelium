@@ -1,0 +1,58 @@
+{
+  "id": "fed-rate-hike-v0",
+  "label": "Fed rate hike",
+  "origin": "rates",
+  "summary": "A local sample shock that starts in Rates and flows through rate-sensitive branches.",
+  "description": "This event is a stylized tightening shock. It is not calibrated to live data and does not imply market-action guidance.",
+  "shocks": [
+    {
+      "nodeId": "rates",
+      "shock": 72,
+      "delay": 0,
+      "duration": 2,
+      "note": "The policy-rate node receives the primary shock."
+    },
+    {
+      "nodeId": "housing",
+      "shock": 16,
+      "delay": 0,
+      "duration": 1,
+      "note": "Housing receives immediate affordability pressure."
+    },
+    {
+      "nodeId": "credit",
+      "shock": 11,
+      "delay": 0,
+      "duration": 1,
+      "note": "Credit receives debt-service pressure."
+    },
+    {
+      "nodeId": "regional_banks",
+      "shock": 9,
+      "delay": 0,
+      "duration": 1,
+      "note": "Regional banks receive first-order rate sensitivity pressure."
+    },
+    {
+      "nodeId": "homebuilders",
+      "shock": 14,
+      "delay": 0,
+      "duration": 1,
+      "note": "Homebuilders receive rate-sensitive demand pressure."
+    },
+    {
+      "nodeId": "consumer",
+      "shock": 5,
+      "delay": 1,
+      "duration": 1,
+      "note": "Consumer pressure appears after housing and credit begin transmitting."
+    },
+    {
+      "nodeId": "liquidity",
+      "shock": 1,
+      "delay": 0,
+      "duration": 1,
+      "note": "Liquidity is only slightly pressured in V0."
+    }
+  ]
+}
