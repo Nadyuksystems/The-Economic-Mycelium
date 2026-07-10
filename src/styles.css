@@ -1022,6 +1022,31 @@ button:disabled {
   grid-column: 1 / -1;
 }
 
+.run-history-item {
+  display: grid;
+  gap: 4px;
+}
+
+.run-history-export {
+  justify-self: start;
+  border: 1px solid #dce1e4;
+  border-radius: 6px;
+  background: #f7f8f9;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.run-history-export:hover {
+  background: #eef0f1;
+}
+
+.export-status {
+  font-size: 0.76rem;
+  color: #3d4551;
+  min-height: 1em;
+}
+
 .comparison-block {
   display: grid;
   gap: 6px;

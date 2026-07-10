@@ -142,3 +142,15 @@ Demo flow:
 6. Stop FastAPI, reload the frontend, confirm `Local fallback mode`, and repeat the scenario. The direct-open `index.html` path remains local fallback only.
 7. Type an event such as `Port strike hits West Coast shipping.` into "Describe an event" and click "Map & Run Event" — in both Backend and Local fallback mode, this maps to the `shipping_delay` input, runs the scenario, and shows the mapping's interpreted event, confidence, and reasons. Typing unrelated text (e.g. `A cat sat on a mat.`) shows "No supported event-to-shock mapping detected." and keeps the map calm, with no fabricated causal trace.
 8. Check the Run History panel — each run above is listed with its source and time. Click a previous row to select it; a Comparison panel appears showing what changed against baseline, the previous run, and the selected run. Click Reset Baseline and confirm history is preserved (a new Baseline row is added) while the comparison selection clears.
+
+## Exportable Scenario Report V0
+
+Every row in Run History has an "Export report" button. Clicking it generates a standalone `.html` file for that exact stored run — not the currently active state — and downloads it immediately, in both `Backend mode` and `Local fallback mode`. See [docs/architecture/exportable-scenario-report-v0.md](docs/architecture/exportable-scenario-report-v0.md) for the full architecture, determinism guarantees, and security notes.
+
+- The report is generated entirely in the browser from data already stored on that run-history entry. Exporting never reruns the scenario, re-maps an event, recalculates the causal trace, or mutates Run History, the active scenario, or baseline state.
+- The file is self-contained: embedded CSS only, no external scripts, fonts, stylesheets, or network requests. It opens offline and prints cleanly. To get a PDF, use the browser's native Print → Save as PDF — no PDF-generation dependency was added.
+- Given the same stored run, the report's substantive content (all sections, ordering, and formatting) is identical every time it is exported; only the "report generated at" metadata timestamp changes.
+- Dynamic content (scenario/event text, node and cluster names, causal-path text, the JSON appendix) is HTML-escaped, so a hostile string like `<script>alert("x")</script>` in the manual event text renders as inert text in the report, never as executable markup.
+- The report is not a new analytical engine — it renders the existing Backend `ScenarioViewModel` when the run came from Backend mode, or the equivalent locally derived data when the run came from Local fallback mode. It remains descriptive and analytical, never prescriptive: no buy/sell/hold language, no investment advice.
+
+Demo flow: run at least two different scenarios (a preset and a manual/event-mapped one), open Run History, click "Export report" on an older row and on the current row, open both downloaded `.html` files in a browser, and confirm their content matches the run each was exported from and that neither export changed the running app's state.
