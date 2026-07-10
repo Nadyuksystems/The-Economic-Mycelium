@@ -346,6 +346,21 @@ test("graceful handling of an older, incomplete history record", async () => {
   assert.equal(model.header.execution_mode, null);
   assert.match(html, /Legacy run/);
   assert.match(html, /No baseline-relative changes recorded/);
+  assert.match(html, /Scenario metadata unavailable/);
+});
+
+test("library metadata is preserved in the exported report without recalculation", async () => {
+  const { context } = await renderFallbackHarness();
+  const api = getReportApi(context);
+  const run = makeMinimalRun({
+    runSource: "library",
+    label: "Library: Oil Supply Shock",
+    scenarioMetadata: { id: "oil-supply-shock-v0", name: "Oil Supply Shock", version: "v0", category: "Commodity shock", tags: ["oil", "energy"] }
+  });
+  const html = api.renderScenarioReportHtml(api.buildScenarioReportModel(run));
+  assert.match(html, /This run originated from Scenario Library\./);
+  assert.match(html, /Oil Supply Shock/);
+  assert.match(html, /Commodity shock/);
 });
 
 test("missing optional fields do not crash generation", async () => {

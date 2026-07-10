@@ -424,6 +424,7 @@
       raw_user_input: run.eventText ?? null,
       manual_inputs: run.manualInputs ?? null,
       mapped_event_inputs: run.mappedEventInputs ?? null,
+      scenario_library: run.scenarioMetadata ?? null,
       selected_preset_id: run.selectedPresetId ?? null,
       final_event: event
         ? {
@@ -463,6 +464,7 @@
       selected_preset_id: run.selectedPresetId ?? null,
       manual_inputs: run.manualInputs ?? null,
       mapped_event_inputs: run.mappedEventInputs ?? null,
+      scenario_metadata: run.scenarioMetadata ?? null,
       event: run.event ?? null,
       baseline_nodes: run.baselineNodes ?? null,
       current_nodes: run.currentNodes ?? null,
@@ -618,6 +620,10 @@
           <div>
             <h3>Selected preset</h3>
             <p>${inputs.selected_preset_id ? escapeHtml(inputs.selected_preset_id) : "Not applicable."}</p>
+          </div>
+          <div>
+            <h3>Scenario Library</h3>
+            ${inputs.scenario_library ? `<p>This run originated from Scenario Library.</p><p>${escapeHtml(inputs.scenario_library.name)} · ${escapeHtml(inputs.scenario_library.version)} · ${escapeHtml(inputs.scenario_library.category)}</p><p>${inputs.scenario_library.tags.map(escapeHtml).join(", ")}</p>` : "<p>Scenario metadata unavailable.</p>"}
           </div>
         </div>
         <h3>Final scenario parameters</h3>

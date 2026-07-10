@@ -5,6 +5,7 @@ import vm from "node:vm";
 
 const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
 const sampleDataSource = readFileSync(new URL("../src/sampleData.js", import.meta.url), "utf8");
+const scenarioLibrarySource = readFileSync(new URL("../src/scenarioLibrary.js", import.meta.url), "utf8");
 const reportExportSource = readFileSync(new URL("../src/reportExport.js", import.meta.url), "utf8");
 
 function makeDomHarness() {
@@ -83,6 +84,7 @@ async function renderFallbackHarness() {
     }
   });
   vm.runInContext(sampleDataSource, context);
+  vm.runInContext(scenarioLibrarySource, context);
   vm.runInContext(reportExportSource, context);
   vm.runInContext(appSource, context);
   await new Promise((resolve) => setImmediate(resolve));
@@ -112,6 +114,17 @@ test("running the scenario preset adds a preset run compared against baseline", 
   assert.match(html, /Preset: Fed rate hike/);
   assert.match(html, /Comparison/);
   assert.match(html, /Current vs Baseline/);
+});
+
+test("loading and running a library scenario records immutable scenario metadata", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+  const select = document.querySelector("#scenario-library-select");
+  select.value = "oil-supply-shock-v0";
+  await clickAndSettle(document.querySelector("#load-library-scenario"));
+  await clickAndSettle(document.querySelector("#run-scenario"));
+  const html = getHtml();
+  assert.match(html, /Library: Oil Supply Shock/);
+  assert.match(html, /Commodity shock/);
 });
 
 test("mapping an event adds an event-mapped run to history with the event text as its label", async () => {
