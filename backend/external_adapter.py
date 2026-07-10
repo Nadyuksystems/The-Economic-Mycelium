@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .contracts import EconomicEvent, EventShock, SourceProvenance
+
+UNMAPPED_SIGNAL_NOTICE = "No supported external signal mapping detected for this series_id."
+
+# Deterministic series_id -> shock rule table, same style as SHOCK_RULES in
+# event_mapper.py. Each rule scales a signal's value_change into a 0..1 shock
+# magnitude via a fixed divisor (the value_change that would produce a full
+# 1.0 shock). No live lookup, no inference — table membership only.
+SIGNAL_RULES: tuple[dict, ...] = (
+    {
+        "series_id": "FEDFUNDS",
+        "node_id": "rates",
+        "scale_divisor": 2.0,
+        "description": "federal funds policy-rate change",
+    },
+    {
+        "series_id": "DCOILWTICO",
+        "node_id": "energy",
+        "scale_divisor": 50.0,
+        "description": "WTI crude oil spot price change",
+    },
+)
+
+_RULE_BY_SERIES_ID = {rule["series_id"]: rule for rule in SIGNAL_RULES}
+
+
+class ExternalSignal(BaseModel):
+    """A single structured external-style reading. V0 sources these only
+    from static local fixture files (e.g. fixtures/sample_external_signals.json)
+    — never a network call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    series_id: str
+    value_change: float
+    unit: str
+    as_of_date: str
+
+
+class SignalNormalizationResult(BaseModel):
+    """Deterministic external-signal-to-event mapping result, mirroring
+    EventMapping's matched/unmatched shape for the structured-signal case.
+    No live data, no external calls, no inference — a fixed rule table only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    matched: bool
+    interpreted_signal: str
+    event: EconomicEvent
+    normalization_confidence: float = Field(ge=0, le=1)
+    unmapped_series_id: str | None = None
+
+
+def _clamp(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
+def _signal_provenance(signal: ExternalSignal) -> SourceProvenance:
+    return SourceProvenance(
+        id=f"external-{signal.source}-{signal.series_id}-{signal.as_of_date}",
+        title=f"{signal.source} {signal.series_id} reading",
+        source_type="market",
+        publisher=signal.source,
+        retrieved_at=datetime.fromisoformat(signal.as_of_date).replace(tzinfo=timezone.utc),
+        reliability=0.5,
+        notes="Static local fixture reading. No live external call was made.",
+    )
+
+
+def _unmapped_result(signal: ExternalSignal) -> SignalNormalizationResult:
+    event = EconomicEvent(
+        id="external-signal-unmapped-v0",
+        label="Unmapped external signal",
+        origin="external_signal",
+        summary=UNMAPPED_SIGNAL_NOTICE,
+        description=(
+            f"series_id '{signal.series_id}' from source '{signal.source}' has no "
+            "supported normalization rule, so no shock was fabricated."
+        ),
+        shocks=[],
+        confidence=0,
+        source_provenance=[_signal_provenance(signal)],
+    )
+    return SignalNormalizationResult(
+        matched=False,
+        interpreted_signal=UNMAPPED_SIGNAL_NOTICE,
+        event=event,
+        normalization_confidence=0,
+        unmapped_series_id=signal.series_id,
+    )
+
+
+def normalize_signal(signal: ExternalSignal) -> SignalNormalizationResult:
+    """Deterministically normalize a structured ExternalSignal into the
+    existing EconomicEvent/EventShock shape. Unmapped series_ids never
+    fabricate a shock — they return an explicit unmatched result instead,
+    mirroring event_mapper.map_event_text's "unmapped text never fabricates
+    a causal trace" rule."""
+
+    rule = _RULE_BY_SERIES_ID.get(signal.series_id)
+    if rule is None:
+        return _unmapped_result(signal)
+
+    magnitude = _clamp(abs(signal.value_change) / rule["scale_divisor"])
+    provenance = _signal_provenance(signal)
+
+    event = EconomicEvent(
+        id=f"external-signal-{signal.series_id.lower()}-v0",
+        label=f"External signal: {signal.series_id}",
+        origin="external_signal",
+        summary=(
+            f"{signal.source} {signal.series_id} moved {signal.value_change:+g} "
+            f"{signal.unit} as of {signal.as_of_date}."
+        ),
+        description=(
+            f"Normalized from a static local fixture reading via the "
+            f"{rule['description']} rule. Not a live feed, not calibrated to "
+            "real-time market data."
+        ),
+        shocks=[
+            EventShock(
+                nodeId=rule["node_id"],
+                shock=magnitude,
+                delay=0,
+                duration=1,
+                note=(
+                    f"Derived from {signal.source} {signal.series_id} "
+                    f"({rule['description']}), value_change={signal.value_change:+g} "
+                    f"{signal.unit}."
+                ),
+            )
+        ],
+        confidence=0.5,
+        source_provenance=[provenance],
+    )
+
+    return SignalNormalizationResult(
+        matched=True,
+        interpreted_signal=(
+            f"Mapped {signal.series_id} to node '{rule['node_id']}' "
+            f"({rule['description']}) with shock magnitude {magnitude:.2f}."
+        ),
+        event=event,
+        normalization_confidence=0.5,
+        unmapped_series_id=None,
+    )

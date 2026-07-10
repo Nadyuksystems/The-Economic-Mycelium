@@ -1,0 +1,23 @@
+[
+  {
+    "source": "FRED",
+    "series_id": "FEDFUNDS",
+    "value_change": 1.00,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-01"
+  },
+  {
+    "source": "FRED",
+    "series_id": "DCOILWTICO",
+    "value_change": 12.50,
+    "unit": "usd_per_bbl",
+    "as_of_date": "2026-06-15"
+  },
+  {
+    "source": "FRED",
+    "series_id": "UNKNOWN_SERIES_ID",
+    "value_change": 3.0,
+    "unit": "unspecified",
+    "as_of_date": "2026-06-20"
+  }
+]

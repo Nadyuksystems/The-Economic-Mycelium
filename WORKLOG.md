@@ -4,6 +4,29 @@ This is the durable project trail for humans and agents. Keep entries concise, f
 
 ## 2026-07-09 America/Phoenix
 
+### Session 16 External Data Adapter V0
+
+Status: complete
+
+Goal: build the translation layer described by External Data -> Signal Normalizer -> Economic Event -> Mycelium Engine, against **static local fixture data only** — no live network call, no API key/credential, no connection to FRED or any external service. The engine must never know or care where a shock's data came from.
+
+Added:
+
+- `backend/external_adapter.py`: `ExternalSignal` ({source, series_id, value_change, unit, as_of_date}) and `SignalNormalizationResult` (mirrors `EventMapping`'s matched/unmatched shape). `normalize_signal(signal) -> SignalNormalizationResult` deterministically maps a known `series_id` to a shock via a fixed `SIGNAL_RULES` table (same style as `SHOCK_RULES` in `event_mapper.py`): `FEDFUNDS` -> `rates` node (scale divisor 2.0), `DCOILWTICO` -> `energy` node (scale divisor 50.0). Shock magnitude is `clamp(abs(value_change) / scale_divisor, 0, 1)`. Every mapped result populates the previously-unused `EconomicEvent.source_provenance` field with the signal's source, series id, and `as_of_date`. Unknown `series_id`s never fabricate a shock: `matched=False`, `unmapped_series_id` set, `normalization_confidence=0`, empty `shocks` list — mirroring Session 10's "unmapped text never fabricates a causal trace" rule.
+- `backend/fixtures/sample_external_signals.json`: three static fixture readings — a `FEDFUNDS` reading, a `DCOILWTICO` reading, and one deliberately unknown `series_id` to exercise the unmapped path.
+- `tests/external_adapter_test.py`: 6 new tests — known-series mapping produces the expected shock node/magnitude and populated provenance for both `FEDFUNDS` and `DCOILWTICO`; the unknown fixture signal produces the explicit unmapped result; all three fixture signals load and normalize with the expected matched/unmatched pattern; a normalized `FEDFUNDS` event run through the unmodified `run_scenario` produces material downstream propagation rooted at `rates`; a normalized unmapped event run through `run_scenario` stays calm with the existing "No material downstream propagation detected" notice.
+- `docs/architecture/external-data-adapter-v0.md`: full contract — states plainly no live data, no APIs, no network calls, no credentials; the known `series_id` mapping table; the engine boundary (the adapter's output is an ordinary `EconomicEvent`, and no adapter-aware branching was added to `backend/scenario.py` or the engine); and documented limitations (only two mappings in V0, shock direction not modeled beyond magnitude, no caching/retry/staleness handling, no frontend panel yet).
+
+Explicitly out of scope (per session brief): no live HTTP calls, no API keys/secrets, no scheduler/cron, no caching layer, no frontend UI, no support for arbitrary/unknown external schemas beyond the fixture set, no engine/contract/existing-session behavior changes.
+
+Verification:
+
+- `python -m unittest discover -s tests -p "*_test.py"` passed with 46 tests (40 prior + 6 new in `tests/external_adapter_test.py`).
+- `python -m py_compile backend/*.py` passed, including the new `external_adapter.py`.
+- Manual inspection of all three fixture signals through `normalize_signal`: `FEDFUNDS` (`value_change=1.00`) produced a `rates` shock of `0.50` with populated `source_provenance` (`id="external-FRED-FEDFUNDS-2026-06-01"`, `publisher="FRED"`, `retrieved_at="2026-06-01T00:00:00Z"`); `DCOILWTICO` (`value_change=12.50`) produced an `energy` shock of `0.25` with matching provenance; the unknown `series_id` produced `matched=False`, `unmapped_series_id="UNKNOWN_SERIES_ID"`, and an empty `shocks` list. Running the normalized `FEDFUNDS` event through the unmodified `run_scenario` produced `root_shocks=[('rates', 0.5)]` and `material_downstream_propagation=True`; a manual-input run with `ManualScenarioInputs(rates_up=0.5)` against the default preset produced the identical root shock (`rates`, magnitude `0.5`) and the same downstream top-stressed-node ordering (Rates `0.68`, Homebuilders `0.52`, Housing `0.49`, Regional Banks `0.45`) — confirming the adapter's output propagates through the existing engine exactly as an equivalent manual-input run would.
+- `npm.cmd test` passed with 42 JS tests and 46 backend tests via the `test:backend` script — this session touched no frontend files, so the JS count is unchanged (a no-op as expected).
+- Diff scanned by hand and by pattern search (`requests\.|httpx\.|urllib|http\.client|socket\.|aiohttp|API_KEY|api_key|Bearer |os\.environ`) for `backend/external_adapter.py`: no matches. No network call, API key, credential, scheduler, or cache was introduced anywhere in this session's diff.
+
 ### Session 15 Historical Calibration Framework V0
 
 Status: complete
