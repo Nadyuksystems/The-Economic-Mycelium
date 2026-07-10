@@ -6,14 +6,17 @@ This is the durable project trail for humans and agents. Keep entries concise, f
 
 ### Session 13 Scenario Laboratory V0
 
-Status: open (CI gate)
+Status: complete (merged)
 
-- Added `src/scenarioLibrary.js`, a static registry of five deterministic, versioned scenarios: Federal Rate Hike, Federal Rate Cut (explicit zero-stress control), Oil Supply Shock, Banking Stress, and Housing Downturn. The library supplies existing event inputs only; it does not change the causal engine, backend contract, or local-fallback execution.
+- Added `src/scenarioLibrary.js`, a static registry of five deterministic, versioned scenarios: Federal Rate Hike, Federal Rate Cut, Oil Supply Shock, Banking Stress, and Housing Downturn. The library supplies existing event inputs only; it does not change the causal engine, backend contract, or local-fallback execution.
 - Added a restrained Scenario Laboratory panel to the existing sidebar. Loading a scenario sets its deterministic input selection, shows description/category/tags, and clearly states that it replaces manual fields for that run.
 - Run History now records source `library` plus immutable scenario id, name, version, category, and tags. Report export renders “This run originated from Scenario Library”; legacy history records safely render “Scenario metadata unavailable.”
 - Added `docs/architecture/scenario-laboratory-v0.md`, library-registry tests, a library-run history test, and report metadata/legacy compatibility assertions.
 - Verification: `npm.cmd test` passed with 40 JS and 32 backend tests; `node --check src/app.js`, `src/scenarioLibrary.js`, and `src/reportExport.js`; Python compilation of every backend module; and `git diff --check` all passed. Chrome verification in Backend mode loaded and ran Federal Rate Hike and Oil Supply Shock, showed both as Library history rows, and exported both library reports. Chrome console output contained only browser-extension warnings, with no app errors.
-- Publish: committed as `a34b3e2`, pushed on `agent/scenario-laboratory-v0`, and opened as draft PR #3: `https://github.com/marknadyuk-tech/The-Economic-Mycelium/pull/3`. Do not merge until CI passes.
+- Publish: committed as `a34b3e2`, pushed on `agent/scenario-laboratory-v0`, and opened as draft PR #3: `https://github.com/marknadyuk-tech/The-Economic-Mycelium/pull/3`.
+- Senior review before merge (Session 13 review pass): audited scenario library architecture, determinism, existing-workflow protection, security, and CI/browser verification. Found one confirmed defect: `federal-rate-cut-v0` reused the `fed-rate-hike-v0` shock (the same +72 rates tightening as Federal Rate Hike) but was described as "a zero-stress control" with `expected_channels` of "Rates relief" / "Liquidity support" — output the deterministic engine could never produce from that input. Fixed by rewriting the description and `expected_channels` to honestly state that V0 has no easing-direction event yet and this scenario intentionally reuses the hike shock as a labeled control (same actual channels as Federal Rate Hike). Also corrected the matching claim in `docs/architecture/scenario-laboratory-v0.md`. No engine, architecture, or scope changes.
+- Post-fix verification: full `npm.cmd test` re-run (40 JS + 32 backend, all passing); targeted browser verification of the corrected Federal Rate Cut scenario (description renders correctly and is HTML-escaped, run history records "Library: Federal Rate Cut", Reset Baseline restores manual inputs and clears the library selection, export report filename and provenance wiring correct).
+- Fix committed as `34033f7` and pushed to `agent/scenario-laboratory-v0`; CI passed (`test` check green) on that commit. PR #3 marked ready for review and squash-merged to `main` as commit `767a0b0`. Main CI confirmed green on `767a0b0` after merge.
 
 ### Session 12B PR Review Follow-up
 
