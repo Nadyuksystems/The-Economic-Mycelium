@@ -25,7 +25,10 @@ http://localhost:5173
 
 The local FastAPI backend is authoritative for scenario execution when it is running. It uses the same local sample JSON only.
 
+Install the pinned Python dependencies from `requirements.txt` (a fresh `pip install fastapi uvicorn` alone will pull whatever is newest and can break the backend test suite, which imports FastAPI's `TestClient`; that class now requires the separate `httpx2` package):
+
 ```powershell
+pip install -r requirements.txt
 python -m uvicorn backend.main:app --port 8000
 ```
 

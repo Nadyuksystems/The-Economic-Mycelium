@@ -2,6 +2,38 @@
 
 This is the durable project trail for humans and agents. Keep entries concise, factual, and newest-first.
 
+## 2026-07-10 America/Phoenix
+
+### Session 11B Fresh Clone Verification + Repo Hygiene
+
+Status: complete
+
+Goal: prove the pushed GitHub repo (`marknadyuk-tech/The-Economic-Mycelium`) is reproducible from a fresh clone, with no product feature work.
+
+Changed:
+
+- `requirements.txt`: pinned `fastapi==0.139.0` and `uvicorn==0.51.0` (previously unpinned) and added `httpx2==2.5.0`. A fresh `pip install -r requirements.txt` with the old unpinned file pulls a current `fastapi`/`starlette` release whose `TestClient` (used by `tests/event_mapper_test.py` and `tests/backend_contracts_test.py`) raises `RuntimeError: The starlette.testclient module requires the httpx2 package to be installed.` at import time, failing 2 of 6 backend test files before any test runs.
+- `README.md`: Backend Boundary section now says to run `pip install -r requirements.txt` before starting FastAPI, and explains why the pin/`httpx2` addition exists.
+
+Fresh clone verification:
+
+- Cloned the repo into a fresh temporary folder outside the working project directory (`git clone` of the `origin` remote, no local path reuse).
+- Followed the README setup path exactly: `npm install` (0 dependencies to install; `package.json` declares none), `python -m venv .venv && pip install -r requirements.txt`.
+- `npm run test:js` (`node --test tests/*.test.ts`): 21/21 passed.
+- `python -m unittest discover -s tests -p "*_test.py"`: failed on import (2 errors) with the unpinned `requirements.txt`/`httpx2` gap above; after pinning and installing `httpx2`, 32/32 passed.
+- `node --check src/app.js` passed. `python -m compileall -q backend` passed.
+- Restricted-language scan (`buy|sell|invest|trade|portfolio|allocat|short|long position|recommend`) over `README.md`, `WORKLOG.md`, `CURRENT_STATE.md`, `requirements.txt` returned only expected negation/disclaimer matches and historical worklog references — no violations.
+- Started FastAPI from the fresh clone (`python -m uvicorn backend.main:app --port 8000`); confirmed `GET /health` and `GET /graph` responded.
+- Started the frontend (`node server.mjs`) and drove it with a real headless Chromium browser (Playwright) against `http://localhost:5173`.
+- Backend mode: confirmed the header read `Backend mode`; ran the default baseline scenario, the `port-strike-v0` preset, a manual-input scenario (`rates_up=0.4`, `oil_price_up=0.3`), a mapped event (`Port strike hits West Coast shipping.` → `shipping_delay`), an unmapped event (`A cat sat on a mat.` → explicit "No supported event-to-shock mapping detected." calm state), and Reset Baseline. All rendered as expected; the only console message was a benign `favicon.ico` 404 (confirmed unrelated to app logic via direct `curl`).
+- Stopped FastAPI (confirmed `GET /health` connection-refused), reloaded the frontend, and confirmed the header read `Local fallback mode`. Repeated the same sequence (default, `risk-off-sentiment-v0` preset, manual input `shipping_delay=0.5`, mapped event `Fed signals another rate hike.` → `rates_up`, unmapped event, Reset Baseline). All rendered as expected with full Explainability/Trace comparison/Edge Contributions panels; console messages were the same benign favicon 404 plus the app's own expected backend-health-check connection-refused message (that probe is how the app detects fallback mode).
+- No unexpected console or page errors were observed in either mode.
+
+Preserved:
+
+- No product features, visual redesign, live data, LLM calls, external APIs, investment-advice language, persistence, database work, or large refactors were introduced.
+- No history rewrite or force-push; this is a new commit on top of existing history.
+
 ## 2026-07-09 America/Phoenix
 
 ### Session 11 Scenario Run History + Comparison V0
