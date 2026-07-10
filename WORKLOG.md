@@ -2,6 +2,32 @@
 
 This is the durable project trail for humans and agents. Keep entries concise, factual, and newest-first.
 
+## 2026-07-09 America/Phoenix
+
+### Session 14 Multi-Scenario Comparison V0
+
+Status: complete
+
+Goal: surface which nodes are "universal pressure points" across several already-run scenarios by building a scenario × node stress matrix from existing Run History data. No new engine computation, no rerun of any scenario, no new backend contract.
+
+Added:
+
+- A "Compare" checkbox on every existing Run History row (`src/app.js` `renderRunHistoryRow`) and a "Build Comparison Matrix" button in the Run History panel. Selection is capped at 2–6 runs (`SCENARIO_MATRIX_MIN_RUNS` / `SCENARIO_MATRIX_MAX_RUNS`); selecting a 7th run or building with fewer than 2 selected shows a plain status message instead of silently doing the wrong thing.
+- `buildScenarioMatrix(runIds)`: row set is the union of node ids appearing in any selected run's already-stored `topStressedNodes` (bounded to at most 4×N rows for N runs — never a full-graph scan); columns are the selected runs; every cell value is read directly from that run's already-stored `nodeStress` map (`nodeStress[nodeId] ?? 0`), never recomputed.
+- A row is flagged and highlighted as a "universal pressure point" when its node id appears in `topStressedNodes` for every selected run — reusing Session 11's existing top-4 definition of "stressed," not a new threshold constant.
+- `renderScenarioMatrix`: a new render function following the same `report-table` / `table-scroll` / `escapeHtml` pattern already used in `src/reportExport.js`, using `formatStress` (the equivalent numeric formatter already used throughout `src/app.js`).
+- `docs/architecture/multi-scenario-comparison-v0.md`: full contract — reuse rationale, selection/build lifecycle, and explicit scope boundaries.
+- `tests/runHistory.test.ts`: two new tests — one runs three distinct event-mapped scenarios, selects all three, builds the matrix, and asserts two genuinely universal nodes ("Homebuilders", "Regional Banks") are highlighted with correct per-run values while a non-universal node ("Energy") is not; the other asserts the 2–6 selection guard rejects a single-run build with a status message and no matrix.
+- CSS for the compare checkbox, build button, status line, and `.report-table` / `.table-scroll` / `.universal-pressure-point` styling in `src/styles.css`.
+
+Explicitly out of scope (per session brief): no export/report generation for the matrix, no new engine math, no new backend route, no persistence across reload, no comparison of more than 6 runs, and no changes to existing Run History, Comparison, Scenario Laboratory, or Report Export behavior.
+
+Verification:
+
+- `npm.cmd test` passed with 42 JS tests (40 prior + 2 new) and 32 backend tests (unchanged — this session touched no backend files).
+- `node --check src/app.js` passed.
+- Browser verification (Claude Code's browser preview tool, Local fallback mode — no backend server running): ran three different Scenario Laboratory scenarios (Federal Rate Hike, Oil Supply Shock, Housing Downturn), each preceded by Reset Baseline, producing 6 Run History rows (3 library runs + 3 baseline rows) each with a working "Compare" checkbox. Checking the 3 library rows and clicking "Build Comparison Matrix" rendered a 7-row × 3-column table; "Homebuilders" was correctly flagged with the "Universal pressure point" badge and highlighted row (values 0.71 / 0.41 / 0.71), since it appeared in all three runs' own Top Stressed Nodes lists — the current run's (Housing Downturn) own Top Stressed Nodes panel independently showed "Homebuilders 0.71", an exact match against the matrix cell. Non-universal rows (Rates, Housing, Credit, Energy, Commodities, Inflation) rendered without the badge. Separately verified the 2–6 selection guard: unchecking down to 1 selected run and clicking "Build Comparison Matrix" showed "Select at least 2 runs to compare." and rendered no table. No console errors were captured at any point. The existing Run History rows, Export report buttons, and Comparison panel (current vs baseline, etc.) continued to render normally alongside the new controls.
+
 ## 2026-07-10 America/Phoenix
 
 ### Session 13 Scenario Laboratory V0

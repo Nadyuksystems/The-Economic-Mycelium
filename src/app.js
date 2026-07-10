@@ -89,6 +89,8 @@
   const RUN_HISTORY_LIMIT = 20;
   const RUN_HISTORY_CHANGE_THRESHOLD = 0.005;
   const NODE_CHANGED_SINCE_THRESHOLD = 0.02;
+  const SCENARIO_MATRIX_MIN_RUNS = 2;
+  const SCENARIO_MATRIX_MAX_RUNS = 6;
 
   const app = document.querySelector("#app");
   let selectedNodeId = "rates";
@@ -106,6 +108,9 @@
   let baselineRunSnapshot = null;
   let selectedHistoryRunId = null;
   let lastRenderArgs = null;
+  let comparisonMatrixSelection = new Set();
+  let scenarioMatrixRunIds = null;
+  let scenarioMatrixMessage = null;
 
   async function boot() {
     if (!app) {
@@ -200,6 +205,11 @@
       // Reset Baseline clears the active comparison selection but keeps
       // run history intact, per Scenario Run History + Comparison V0.
       selectedHistoryRunId = null;
+      // Multi-Scenario Comparison V0: also clear the matrix selection, not
+      // run history, matching the same reset contract.
+      comparisonMatrixSelection = new Set();
+      scenarioMatrixRunIds = null;
+      scenarioMatrixMessage = null;
     }
 
     if (activeRuntimeMode === BACKEND_MODE) {
@@ -963,6 +973,12 @@
           ${runHistory.map((run) => renderRunHistoryRow(run, run.runId === currentRun.runId)).join("")}
         </div>
         <p class="export-status" id="export-status" role="status" aria-live="polite"></p>
+        <div class="scenario-matrix-controls">
+          <button class="command-button" id="build-scenario-matrix" type="button">Build Comparison Matrix</button>
+          <p class="manual-inputs-note">Check "Compare" on 2–6 runs above, then build a scenario &times; node stress matrix from already-stored history. No scenario is rerun or recomputed.</p>
+          <p class="matrix-status" id="matrix-status" role="status" aria-live="polite">${scenarioMatrixMessage ? escapeHtml(scenarioMatrixMessage) : ""}</p>
+        </div>
+        ${renderScenarioMatrixPanel()}
         <p class="manual-inputs-note">In-session memory only, cleared on reload. Not saved, not synced, not investment guidance.</p>
       </section>
     `;
@@ -974,6 +990,7 @@
     const topLabel = run.lowImpactFlag
       ? "Calm / no propagation"
       : run.topStressedNodes[0]?.label ?? "—";
+    const checked = comparisonMatrixSelection.has(run.runId) ? " checked" : "";
 
     return `
       <div class="run-history-item">
@@ -983,7 +1000,79 @@
           <span class="run-history-top">${escapeHtml(topLabel)}</span>
           <span class="run-history-confidence">Conf ${typeof run.confidence === "number" ? formatStress(run.confidence) : "n/a"}</span>
         </button>
-        <button class="run-history-export" type="button" data-export-run-id="${run.runId}">Export report</button>
+        <div class="run-history-actions">
+          <button class="run-history-export" type="button" data-export-run-id="${run.runId}">Export report</button>
+          <label class="run-history-compare">
+            <input type="checkbox" id="compare-run-${run.runId}"${checked} />
+            Compare
+          </label>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildScenarioMatrix(runIds) {
+    const runs = runIds
+      .map((runId) => runHistory.find((run) => run.runId === runId))
+      .filter(Boolean);
+
+    const stressedSets = runs.map((run) => new Set(run.topStressedNodes.map((node) => node.id)));
+    const rowOrder = [];
+    const rowLabels = new Map();
+
+    runs.forEach((run) => {
+      run.topStressedNodes.forEach((node) => {
+        if (!rowLabels.has(node.id)) {
+          rowOrder.push(node.id);
+          rowLabels.set(node.id, node.label);
+        }
+      });
+    });
+
+    const rows = rowOrder.map((nodeId) => ({
+      nodeId,
+      label: rowLabels.get(nodeId),
+      isUniversal: stressedSets.every((set) => set.has(nodeId)),
+      cells: runs.map((run) => run.nodeStress?.[nodeId] ?? 0)
+    }));
+
+    return { runs, rows };
+  }
+
+  function renderScenarioMatrixPanel() {
+    if (!scenarioMatrixRunIds || scenarioMatrixRunIds.length < SCENARIO_MATRIX_MIN_RUNS) return "";
+    const matrix = buildScenarioMatrix(scenarioMatrixRunIds);
+    if (matrix.runs.length < SCENARIO_MATRIX_MIN_RUNS) return "";
+    return renderScenarioMatrix(matrix);
+  }
+
+  function renderScenarioMatrix(matrix) {
+    const header = matrix.runs.map((run) => `<th>${escapeHtml(run.label)}</th>`).join("");
+    const rows = matrix.rows
+      .map((row) => {
+        const cells = row.cells.map((value) => `<td>${formatStress(value)}</td>`).join("");
+        const badge = row.isUniversal
+          ? ` <span class="badge badge-universal">Universal pressure point</span>`
+          : "";
+        return `
+          <tr class="${row.isUniversal ? "universal-pressure-point" : ""}">
+            <td>${escapeHtml(row.label)}${badge}</td>
+            ${cells}
+          </tr>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="scenario-matrix" aria-label="Scenario comparison matrix">
+        <h3>Scenario &times; Node Stress Matrix</h3>
+        <p class="manual-inputs-note">Rows are the union of each selected run's Top Stressed Nodes. A highlighted row is a universal pressure point: stressed (top 4) in every selected run. Values are pulled directly from stored run history, never recomputed.</p>
+        <div class="table-scroll">
+          <table class="report-table">
+            <thead><tr><th>Node</th>${header}</tr></thead>
+            <tbody>${rows || `<tr><td colspan="${matrix.runs.length + 1}">No stressed nodes recorded across the selected runs.</td></tr>`}</tbody>
+          </table>
+        </div>
       </div>
     `;
   }
@@ -2147,6 +2236,46 @@
         exportRunReport(button.dataset.exportRunId);
       });
     });
+
+    runHistory.forEach((run) => {
+      document.querySelector(`#compare-run-${run.runId}`)?.addEventListener("change", () => {
+        toggleScenarioMatrixSelection(run.runId);
+        if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+      });
+    });
+
+    document.querySelector("#build-scenario-matrix")?.addEventListener("click", () => {
+      buildScenarioMatrixFromSelection();
+      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+    });
+  }
+
+  function toggleScenarioMatrixSelection(runId) {
+    if (comparisonMatrixSelection.has(runId)) {
+      comparisonMatrixSelection.delete(runId);
+      return;
+    }
+    if (comparisonMatrixSelection.size >= SCENARIO_MATRIX_MAX_RUNS) {
+      scenarioMatrixMessage = `You can select at most ${SCENARIO_MATRIX_MAX_RUNS} runs to compare.`;
+      return;
+    }
+    comparisonMatrixSelection.add(runId);
+  }
+
+  function buildScenarioMatrixFromSelection() {
+    const selectedIds = [...comparisonMatrixSelection];
+    if (selectedIds.length < SCENARIO_MATRIX_MIN_RUNS) {
+      scenarioMatrixMessage = `Select at least ${SCENARIO_MATRIX_MIN_RUNS} runs to compare.`;
+      scenarioMatrixRunIds = null;
+      return;
+    }
+    if (selectedIds.length > SCENARIO_MATRIX_MAX_RUNS) {
+      scenarioMatrixMessage = `Select at most ${SCENARIO_MATRIX_MAX_RUNS} runs to compare.`;
+      scenarioMatrixRunIds = null;
+      return;
+    }
+    scenarioMatrixRunIds = selectedIds;
+    scenarioMatrixMessage = null;
   }
 
   // Exportable Scenario Report V0: read-only export of a stored run. This
