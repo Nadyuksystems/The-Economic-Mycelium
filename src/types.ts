@@ -284,3 +284,54 @@ export interface HealthStatus {
   external_apis: boolean;
   database: boolean;
 }
+
+export interface EventMapping {
+  matched: boolean;
+  interpreted_event: string;
+  mapped_inputs: ManualScenarioInputs;
+  suggested_preset_id?: string | null;
+  mapping_confidence: number;
+  mapping_reasons: string[];
+  unsupported_terms: string[];
+}
+
+export interface EventIngestionRequest {
+  event_text: string;
+  selected_preset_id?: string | null;
+  manual_inputs?: Partial<ManualScenarioInputs> | null;
+  options?: Partial<PropagationOptions>;
+}
+
+export interface EventIngestionResult {
+  mapping: EventMapping;
+  scenario: ScenarioResult;
+}
+
+export interface ExternalSignal {
+  source: string;
+  series_id: string;
+  value_change: number;
+  unit: string;
+  as_of_date: string;
+}
+
+export interface SignalNormalizationResult {
+  matched: boolean;
+  interpreted_signal: string;
+  event: EconomicEvent;
+  normalization_confidence: number;
+  unmapped_series_id?: string | null;
+}
+
+export interface SignalIngestionRequest {
+  signal: ExternalSignal;
+}
+
+export interface LiveSignalFetchRequest {
+  series_id: string;
+}
+
+export interface SignalIngestionResult {
+  normalization: SignalNormalizationResult;
+  scenario: ScenarioResult;
+}

@@ -71,6 +71,19 @@
     "was", "were", "with", "by", "from", "that", "this", "it", "its", "turn", "turns", "turned",
     "signals", "signal", "another", "hits", "hit", "as"
   ]);
+  // External Data Adapter V0 parity port of backend/external_adapter.py's
+  // SIGNAL_RULES. Static-fixture-only local mirror — no network call, no
+  // key, matching backend/fixtures/sample_external_signals.json.
+  const UNMAPPED_SIGNAL_NOTICE = "No supported external signal mapping detected for this series_id.";
+  const SIGNAL_RULES = [
+    { seriesId: "FEDFUNDS", nodeId: "rates", scaleDivisor: 2.0, description: "federal funds policy-rate change" },
+    { seriesId: "DCOILWTICO", nodeId: "energy", scaleDivisor: 50.0, description: "WTI crude oil spot price change" }
+  ];
+  const LOCAL_EXTERNAL_SIGNALS = [
+    { source: "FRED", series_id: "FEDFUNDS", value_change: 1.0, unit: "pct_points", as_of_date: "2026-06-01" },
+    { source: "FRED", series_id: "DCOILWTICO", value_change: 12.5, unit: "usd_per_bbl", as_of_date: "2026-06-15" },
+    { source: "FRED", series_id: "UNKNOWN_SERIES_ID", value_change: 3.0, unit: "unspecified", as_of_date: "2026-06-20" }
+  ];
   const layout = {
     rates: { x: 26, y: 18 },
     liquidity: { x: 48, y: 16 },
@@ -103,6 +116,11 @@
   let loadedLibraryScenarioId = null;
   let eventInputText = "";
   let lastEventMapping = null;
+  let lastSignalResult = null;
+  let lastSignalIsLive = false;
+  let lastSignalFetchError = null;
+  let selectedFixtureSignalIndex = 0;
+  let liveSeriesIdInput = "FEDFUNDS";
   let runHistory = [];
   let runCounter = 0;
   let baselineRunSnapshot = null;
@@ -194,6 +212,9 @@
   async function renderScenario(scenarioApplied) {
     selectedEdgeKey = null;
     lastEventMapping = null;
+    lastSignalResult = null;
+    lastSignalIsLive = false;
+    lastSignalFetchError = null;
     if (scenarioApplied) {
       manualInputs = readManualInputs();
       selectedEventId = readSelectedEventId();
@@ -404,6 +425,157 @@
     };
   }
 
+  // External Data Adapter V0 / Live V0 parity port of
+  // backend/external_adapter.py's normalize_signal. Deterministic,
+  // no network call — unmapped series_ids never fabricate a shock.
+  function normalizeSignalLocal(signal) {
+    const rule = SIGNAL_RULES.find((candidate) => candidate.seriesId === signal.series_id);
+
+    if (!rule) {
+      return {
+        matched: false,
+        interpreted_signal: UNMAPPED_SIGNAL_NOTICE,
+        event: {
+          id: "external-signal-unmapped-v0",
+          label: "Unmapped external signal",
+          origin: "external_signal",
+          summary: UNMAPPED_SIGNAL_NOTICE,
+          description: `series_id '${signal.series_id}' from source '${signal.source}' has no supported normalization rule, so no shock was fabricated.`,
+          shocks: [],
+          confidence: 0
+        },
+        normalization_confidence: 0,
+        unmapped_series_id: signal.series_id
+      };
+    }
+
+    const magnitude = clampScore(Math.abs(signal.value_change) / rule.scaleDivisor);
+
+    return {
+      matched: true,
+      interpreted_signal: `Mapped ${signal.series_id} to node '${rule.nodeId}' (${rule.description}) with shock magnitude ${magnitude.toFixed(2)}.`,
+      event: {
+        id: `external-signal-${signal.series_id.toLowerCase()}-v0`,
+        label: `External signal: ${signal.series_id}`,
+        origin: "external_signal",
+        summary: `${signal.source} ${signal.series_id} moved ${signal.value_change > 0 ? "+" : ""}${signal.value_change} ${signal.unit} as of ${signal.as_of_date}.`,
+        description: `Normalized via the ${rule.description} rule.`,
+        confidence: 0.5,
+        shocks: [
+          {
+            nodeId: rule.nodeId,
+            shock: magnitude,
+            delay: 0,
+            duration: 1,
+            note: `Derived from ${signal.source} ${signal.series_id} (${rule.description}), value_change=${signal.value_change} ${signal.unit}.`
+          }
+        ]
+      },
+      normalization_confidence: 0.5,
+      unmapped_series_id: null
+    };
+  }
+
+  function renderSignalNormalizationResult(normalization, isLive) {
+    lastEventMapping = null;
+    lastSignalResult = normalization;
+    lastSignalIsLive = isLive;
+    selectedEdgeKey = null;
+
+    const scenarioEvent = normalization.event;
+    const result = runStressPropagation(activeGraph, scenarioEvent);
+    const baselineStep = result.timeline[0];
+    const finalStep = result.timeline[result.timeline.length - 1];
+
+    renderShell(activeGraph, scenarioEvent, baselineStep, finalStep, true);
+  }
+
+  async function runFixtureSignalIngestion() {
+    const select = document.querySelector("#fixture-signal-select");
+    const index = Number(select?.value ?? selectedFixtureSignalIndex);
+    selectedFixtureSignalIndex = Number.isInteger(index) ? index : 0;
+    const signal = LOCAL_EXTERNAL_SIGNALS[selectedFixtureSignalIndex];
+    if (!signal) return;
+
+    lastEventMapping = null;
+    lastSignalFetchError = null;
+
+    if (activeRuntimeMode === BACKEND_MODE) {
+      try {
+        const result = await fetchBackendJson("/signal/ingest", {
+          method: "POST",
+          body: JSON.stringify({ signal })
+        });
+        lastSignalResult = result.normalization;
+        lastSignalIsLive = false;
+        selectedEdgeKey = null;
+        renderScenarioResult(result.scenario);
+        return;
+      } catch {
+        activeRuntimeMode = LOCAL_FALLBACK_MODE;
+      }
+    }
+
+    if (!activeGraph) {
+      renderError("Local scenario data is unavailable.");
+      return;
+    }
+
+    renderSignalNormalizationResult(normalizeSignalLocal(signal), false);
+  }
+
+  async function runLiveSignalFetch() {
+    // Live fetch is Backend-mode-only: the browser never holds or transmits
+    // a FRED API key, and local-fallback mode has no server to ask.
+    if (activeRuntimeMode !== BACKEND_MODE) {
+      return;
+    }
+
+    const input = document.querySelector("#live-series-id-input");
+    const seriesId = (input?.value ?? "").trim() || "FEDFUNDS";
+    liveSeriesIdInput = seriesId;
+    lastEventMapping = null;
+    lastSignalFetchError = null;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), BACKEND_FETCH_TIMEOUT_MS);
+    let response;
+
+    try {
+      response = await fetch(`${LOCAL_BACKEND_URL}/signal/fetch-live`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ series_id: seriesId }),
+        signal: controller.signal
+      });
+    } catch {
+      lastSignalFetchError = "Live fetch failed: could not reach the backend.";
+      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+      return;
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+
+    if (!response.ok) {
+      let detail = `Live fetch failed with HTTP ${response.status}.`;
+      try {
+        const payload = await response.json();
+        if (payload?.detail) detail = payload.detail;
+      } catch {
+        // Keep the generic HTTP-status detail if the body isn't JSON.
+      }
+      lastSignalFetchError = detail;
+      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+      return;
+    }
+
+    const result = await response.json();
+    lastSignalResult = result.normalization;
+    lastSignalIsLive = true;
+    selectedEdgeKey = null;
+    renderScenarioResult(result.scenario);
+  }
+
   async function runEventIngestion() {
     const textarea = document.querySelector("#event-text-input");
     const text = (textarea?.value ?? "").trim();
@@ -414,6 +586,9 @@
 
     eventInputText = text;
     selectedEdgeKey = null;
+    lastSignalResult = null;
+    lastSignalIsLive = false;
+    lastSignalFetchError = null;
     const manualOverride = readManualInputs();
     const currentPresetId = readSelectedEventId();
 
@@ -721,6 +896,7 @@
   function classifyRunSource(scenarioApplied) {
     if (!scenarioApplied) return "default";
     if (getLoadedLibraryScenario()) return "library";
+    if (lastSignalResult) return lastSignalIsLive ? "external-signal-live" : "external-signal-fixture";
     if (hasManualInputs(manualInputs)) return "manual";
     if (lastEventMapping) return "event-mapped";
     return "preset";
@@ -728,6 +904,8 @@
 
   function buildRunLabel(source, event) {
     if (source === "library") return `Library: ${getLoadedLibraryScenario()?.name ?? event.label}`;
+    if (source === "external-signal-live") return `Live signal: ${event.label}`;
+    if (source === "external-signal-fixture") return `Fixture signal: ${event.label}`;
     if (source === "manual") return "Manual inputs";
     if (source === "event-mapped") {
       const trimmed =
@@ -1242,6 +1420,7 @@
           ${renderScenarioLaboratory(scenarioApplied)}
           ${renderManualInputControls(scenarioApplied)}
           ${renderEventInputControl()}
+          ${renderExternalSignalControl()}
           <div class="metric-stack">
             <div class="metric-row">
               <span>Current event</span>
@@ -1283,6 +1462,8 @@
         </section>
 
         ${renderEventMappingPanel()}
+
+        ${renderExternalSignalResultPanel()}
 
         ${renderExplainabilityPanel(
           event,
@@ -1448,6 +1629,72 @@
         ${
           !mapping.matched
             ? `<p class="trace-note">${escapeHtml(UNKNOWN_EVENT_NOTICE)}${mapping.unsupported_terms.length ? ` Unsupported terms: ${mapping.unsupported_terms.map(escapeHtml).join(", ")}.` : ""}</p>`
+            : ""
+        }
+      </section>
+    `;
+  }
+
+  function renderExternalSignalControl() {
+    const liveAvailable = activeRuntimeMode === BACKEND_MODE;
+    return `
+      <div class="external-signal-input" aria-label="Load external signal">
+        <p class="manual-inputs-title">External Signal <span>static fixtures + optional live FRED fetch</span></p>
+        <label>
+          <span>Fixture signal</span>
+          <select id="fixture-signal-select">
+            ${LOCAL_EXTERNAL_SIGNALS.map(
+              (signal, index) =>
+                `<option value="${index}" ${index === selectedFixtureSignalIndex ? "selected" : ""}>${escapeHtml(signal.series_id)} (${escapeHtml(signal.source)}, ${escapeHtml(signal.as_of_date)})</option>`
+            ).join("")}
+          </select>
+        </label>
+        <button class="command-button" id="load-fixture-signal" type="button">Load Fixture Signal</button>
+        <label>
+          <span>Live series_id</span>
+          <input id="live-series-id-input" type="text" value="${escapeHtml(liveSeriesIdInput)}" ${liveAvailable ? "" : "disabled"} />
+        </label>
+        <button class="command-button" id="fetch-live-signal" type="button" ${liveAvailable ? "" : "disabled"}>Fetch Live (FRED)</button>
+        <p class="manual-inputs-note">
+          ${
+            liveAvailable
+              ? "Live fetch requires the local backend to have FRED_API_KEY set; it returns a calm message otherwise. No key is ever sent to or stored in the browser."
+              : "Live fetch requires the local backend running with FRED_API_KEY set. Not available in local fallback mode — the static fixture signals above still work fully offline."
+          }
+        </p>
+        ${lastSignalFetchError ? `<p class="trace-note signal-fetch-error">${escapeHtml(lastSignalFetchError)}</p>` : ""}
+      </div>
+    `;
+  }
+
+  function renderExternalSignalResultPanel() {
+    if (!lastSignalResult) {
+      return "";
+    }
+
+    const normalization = lastSignalResult;
+    const shocks = normalization.event.shocks ?? [];
+
+    return `
+      <section class="summary-block event-mapping-panel" aria-label="External signal result">
+        <h2>External Signal Result</h2>
+        <div class="trace-counts">
+          <span>${lastSignalIsLive ? "Live FRED reading" : "Static fixture"}</span>
+        </div>
+        <p class="trace-note">${escapeHtml(normalization.interpreted_signal)}</p>
+        <div class="trace-counts">
+          <span>Confidence ${formatStress(normalization.normalization_confidence)}</span>
+        </div>
+        ${
+          shocks.length
+            ? `<div class="event-mapping-shocks">${shocks
+                .map((shock) => `<span>${escapeHtml(shock.nodeId)}: ${formatStress(shock.shock)}</span>`)
+                .join("")}</div>`
+            : ""
+        }
+        ${
+          !normalization.matched
+            ? `<p class="trace-note">${escapeHtml(UNMAPPED_SIGNAL_NOTICE)} (series_id: ${escapeHtml(normalization.unmapped_series_id ?? "")})</p>`
             : ""
         }
       </section>
@@ -2206,6 +2453,18 @@
     document.querySelector("#map-run-event")?.addEventListener("click", () => {
       runEventIngestion().catch((error) => {
         renderError(error instanceof Error ? error.message : "Failed to map and run event");
+      });
+    });
+
+    document.querySelector("#load-fixture-signal")?.addEventListener("click", () => {
+      runFixtureSignalIngestion().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to load external signal");
+      });
+    });
+
+    document.querySelector("#fetch-live-signal")?.addEventListener("click", () => {
+      runLiveSignalFetch().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to fetch live signal");
       });
     });
 
