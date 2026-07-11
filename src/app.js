@@ -105,6 +105,27 @@
   const SCENARIO_MATRIX_MIN_RUNS = 2;
   const SCENARIO_MATRIX_MAX_RUNS = 6;
 
+  // Research Cockpit V0: presentation-only workspace state. In-memory only
+  // (never persisted to localStorage/URL) and never holds application-global
+  // state such as activeGraph, runHistory, or selectedNodeId -- see
+  // docs/architecture/research-cockpit-v0.md section 4 "State ownership".
+  const COCKPIT_WORKSPACES = ["scenario", "ingest", "history", "trace"];
+  const COCKPIT_WORKSPACE_LABELS = {
+    scenario: "Scenario",
+    ingest: "Ingest",
+    history: "History",
+    trace: "Trace"
+  };
+  let cockpitUiState = {
+    activeWorkspace: "scenario",
+    workspaceCollapsed: false,
+    scenarioAccordion: "preset",
+    ingestTab: "event",
+    traceSection: "summary",
+    inspectorCollapsedOnNarrow: false,
+    railExpanded: false
+  };
+
   const app = document.querySelector("#app");
   let selectedNodeId = "rates";
   let selectedEdgeKey = null;
@@ -299,6 +320,38 @@
     return SCENARIO_PRESETS.some((preset) => preset.id === value)
       ? value
       : SCENARIO_PRESETS[0].id;
+  }
+
+  // Research Cockpit V0 fix (Fable audit, PR #8): workspace tab switches,
+  // accordion toggles, and history/compare selection all trigger a pure
+  // presentation re-render via renderShell, which rebuilds every control
+  // from these module-level draft variables rather than from the DOM. Before
+  // any such re-render, pull whatever the user currently has typed/selected
+  // in still-mounted draft controls back into state, so switching tabs never
+  // silently discards an in-progress event description, manual input, or
+  // preset/signal selection. This never runs any scenario/mapping/fetch
+  // logic -- it only keeps existing draft state variables in sync with the
+  // DOM the user is looking at.
+  function syncFormDraftsFromDom() {
+    const eventInput = document.querySelector("#event-text-input");
+    if (eventInput) eventInputText = eventInput.value;
+
+    if (document.querySelector("[data-manual-input]")) {
+      manualInputs = readManualInputs();
+    }
+
+    if (document.querySelector("#scenario-preset")) {
+      selectedEventId = readSelectedEventId();
+    }
+
+    const fixtureSelect = document.querySelector("#fixture-signal-select");
+    if (fixtureSelect) {
+      const index = Number(fixtureSelect.value);
+      if (Number.isInteger(index)) selectedFixtureSignalIndex = index;
+    }
+
+    const liveSeriesInput = document.querySelector("#live-series-id-input");
+    if (liveSeriesInput) liveSeriesIdInput = liveSeriesInput.value;
   }
 
   function getLoadedLibraryScenario() {
@@ -499,6 +552,11 @@
 
     lastEventMapping = null;
     lastSignalFetchError = null;
+    // Cockpit workspace behavior rule: after loading/fetching a signal,
+    // remain in the Ingest workspace's External Signal sub-tab so the
+    // result is visible without a forced workspace switch.
+    cockpitUiState.activeWorkspace = "ingest";
+    cockpitUiState.ingestTab = "signal";
 
     if (activeRuntimeMode === BACKEND_MODE) {
       try {
@@ -536,6 +594,8 @@
     liveSeriesIdInput = seriesId;
     lastEventMapping = null;
     lastSignalFetchError = null;
+    cockpitUiState.activeWorkspace = "ingest";
+    cockpitUiState.ingestTab = "signal";
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), BACKEND_FETCH_TIMEOUT_MS);
@@ -589,6 +649,10 @@
     lastSignalResult = null;
     lastSignalIsLive = false;
     lastSignalFetchError = null;
+    // Cockpit workspace behavior rule: after mapping an event, remain in the
+    // Ingest workspace's Event sub-tab so the mapping result is visible.
+    cockpitUiState.activeWorkspace = "ingest";
+    cockpitUiState.ingestTab = "event";
     const manualOverride = readManualInputs();
     const currentPresetId = readSelectedEventId();
 
@@ -1321,6 +1385,305 @@
     `;
   }
 
+  // Research Cockpit V0 shell composition. These functions only decide
+  // layout, workspace visibility, and accordion/tab presentation; every one
+  // of them delegates to the existing renderers above for actual content, so
+  // no computation, request payload, or causal semantics change here. See
+  // docs/architecture/research-cockpit-v0.md section 4 for the component plan.
+  function renderAccordion(id, label, bodyHtml, expanded) {
+    return `
+      <div class="cockpit-accordion" data-accordion="${id}">
+        <button type="button" class="accordion-toggle" data-accordion-toggle="${id}" aria-expanded="${expanded ? "true" : "false"}" aria-controls="accordion-body-${id}">
+          <span>${label}</span>
+          <i class="accordion-chevron" aria-hidden="true"></i>
+        </button>
+        <div class="accordion-body" id="accordion-body-${id}" ${expanded ? "" : "hidden"}>
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderScenarioWorkspace(scenarioApplied) {
+    return `
+      <div class="workspace-section-group">
+        ${renderAccordion("preset", "Scenario preset", renderScenarioPresetControl(scenarioApplied), cockpitUiState.scenarioAccordion === "preset")}
+        ${renderAccordion("laboratory", "Scenario Laboratory", renderScenarioLaboratory(scenarioApplied), cockpitUiState.scenarioAccordion === "laboratory")}
+        ${renderAccordion("manual", "Manual inputs", renderManualInputControls(scenarioApplied), cockpitUiState.scenarioAccordion === "manual")}
+      </div>
+    `;
+  }
+
+  function renderIngestWorkspace() {
+    const eventActive = cockpitUiState.ingestTab !== "signal";
+    return `
+      <div class="workspace-subtabs" role="tablist" aria-label="Ingest source">
+        <button type="button" class="workspace-subtab" data-ingest-tab="event" role="tab" aria-selected="${eventActive}">Event</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="signal" role="tab" aria-selected="${!eventActive}">External Signal</button>
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="event" ${eventActive ? "" : "hidden"}>
+        ${renderEventInputControl()}
+        ${renderEventMappingPanel()}
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="signal" ${eventActive ? "hidden" : ""}>
+        ${renderExternalSignalControl()}
+        ${renderExternalSignalResultPanel()}
+      </div>
+    `;
+  }
+
+  function renderHistoryWorkspace(currentRun, comparisons) {
+    return `
+      ${renderRunHistoryPanel(currentRun)}
+      ${renderComparisonPanel(comparisons)}
+    `;
+  }
+
+  function renderTraceWorkspace(event, baselineStep, currentStep, scenarioApplied, scenarioView, summary) {
+    return `
+      <section class="summary-block">
+        <h2>Macro Summary</h2>
+        <div class="metric-stack">
+          <div class="metric-row">
+            <span>Average stress signal</span>
+            <strong>${formatStress(summary.averageStress)}</strong>
+          </div>
+          <div class="metric-row">
+            <span>Most pressured</span>
+            <strong>${summary.highestStressNode.label}</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="summary-block">
+        <h2>Top Stressed Nodes</h2>
+        ${renderTopNodes(summary.topNodes)}
+      </section>
+
+      <section class="summary-block">
+        <h2>Clusters</h2>
+        ${renderClusterSummary(currentStep.nodes, scenarioView?.cluster_stress_summary)}
+      </section>
+
+      <section class="event-feed">
+        <div class="event-feed-header">
+          <h2>Causal Paths</h2>
+          <span>${event.label}</span>
+        </div>
+        <div class="feed-items">
+          ${renderEventFeed(
+            event,
+            currentStep,
+            scenarioApplied,
+            scenarioView?.event_feed_entries
+          )}
+        </div>
+      </section>
+
+      ${renderExplainabilityPanel(
+        event,
+        baselineStep.nodes,
+        currentStep,
+        scenarioApplied,
+        scenarioView?.causal_trace
+      )}
+
+      <section class="summary-block">
+        <h2>Distribution</h2>
+        ${renderDistribution(summary.distribution)}
+      </section>
+    `;
+  }
+
+  function renderWorkspaceTabButtons(extraClass) {
+    return COCKPIT_WORKSPACES.map(
+      (workspace) => `
+        <button
+          type="button"
+          class="${extraClass}${cockpitUiState.activeWorkspace === workspace ? " active" : ""}"
+          data-workspace-target="${workspace}"
+          data-workspace-tab="${workspace}"
+          role="tab"
+          aria-selected="${cockpitUiState.activeWorkspace === workspace ? "true" : "false"}"
+        >${COCKPIT_WORKSPACE_LABELS[workspace]}</button>
+      `
+    ).join("");
+  }
+
+  function renderRailWorkspaceButtons() {
+    // The dock's own `.workspace-tabs` (rendered by renderWorkspaceDock) is
+    // the one real tablist for workspace navigation. These rail buttons are
+    // a second, always-visible way to reach the same targets, so they are
+    // plain buttons with aria-current rather than a second role="tab" set --
+    // two tablists for one selection state confused assistive tech (Fable
+    // audit, PR #8).
+    return COCKPIT_WORKSPACES.map(
+      (workspace) => `
+        <button
+          type="button"
+          class="rail-workspace-button${cockpitUiState.activeWorkspace === workspace ? " active" : ""}"
+          data-workspace-target="${workspace}"
+          aria-current="${cockpitUiState.activeWorkspace === workspace ? "true" : "false"}"
+        >${COCKPIT_WORKSPACE_LABELS[workspace]}</button>
+      `
+    ).join("");
+  }
+
+  function renderCommandRail(scenarioApplied, stateLabel) {
+    return `
+      <nav class="cockpit-rail" aria-label="Command rail">
+        <div class="rail-identity">
+          <p class="eyebrow">Local V0 Prototype</p>
+          <h1>Economic Mycelium</h1>
+          <p class="system-note research-boundary">Private macro stress research view &middot; sample data may be used &middot; no market-action guidance.</p>
+        </div>
+        <div class="rail-status" aria-label="Runtime and scenario state">
+          <span class="status-chip status-chip--mode">${getRuntimeModeLabel()}</span>
+          <span class="status-chip status-chip--stress">${stateLabel}</span>
+        </div>
+        <div class="rail-commands">
+          <button class="command-button command-button--primary primary" id="run-scenario" type="button" ${scenarioApplied ? "disabled" : ""}>Run Scenario</button>
+          <button class="command-button command-button--quiet" id="reset-baseline" type="button" ${scenarioApplied ? "" : "disabled"}>Reset Baseline</button>
+        </div>
+        <div class="rail-workspace-nav" aria-label="Workspace navigation">
+          ${renderRailWorkspaceButtons()}
+        </div>
+      </nav>
+    `;
+  }
+
+  function renderCurrentRunStrip(event, stateLabel, summary, organicMap) {
+    return `
+      <div class="current-run-strip" aria-label="Current run summary">
+        <span>Current event <strong>${event.label}</strong></span>
+        <span>View state <strong>${stateLabel}</strong></span>
+        <span>Average stress <strong>${formatStress(summary.averageStress)}</strong></span>
+        <span>Most pressured <strong>${summary.highestStressNode.label}</strong></span>
+        <span class="status-chip ${organicMap.materialDownstreamPropagation ? "status-chip--material" : "status-chip--calm"}">${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
+      </div>
+    `;
+  }
+
+  function renderMapWorkspace(baselineGraph, event, stateLabel, currentStep, organicMap, changedSinceSelectedIds) {
+    return `
+      <header class="map-header cockpit-command-bar">
+        <div>
+          <p class="eyebrow">${stateLabel} Research View</p>
+          <h2>${event.summary}</h2>
+        </div>
+        <div class="mode-chip">${getRuntimeModeLabel()}</div>
+      </header>
+      <section class="graph-canvas organic-stress-map cockpit-map" aria-label="Organic stress map">
+        <div class="organic-map-heading">
+          <span>Organic Stress Map V0</span>
+          <span>${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
+        </div>
+        ${renderOrganicRegions(currentStep.nodes, organicMap)}
+        ${renderEdges(baselineGraph, currentStep, organicMap)}
+        <div class="node-layer">
+          ${currentStep.nodes.map((node) => renderNodeButton(node, organicMap, changedSinceSelectedIds)).join("")}
+        </div>
+        <div class="organic-map-legend" aria-label="Organic Stress Map legend">
+          <span><i class="legend-root"></i>Root shock</span>
+          <span><i class="legend-direct"></i>Direct impact</span>
+          <span><i class="legend-downstream"></i>Downstream</span>
+          <span><i class="legend-calm"></i>Calm / unaffected</span>
+        </div>
+        <div class="map-tooltip" id="map-tooltip" role="status">Hover or select a stress body or tendril for deterministic trace detail.</div>
+      </section>
+    `;
+  }
+
+  function renderWorkspaceDock(panels) {
+    const collapsed = cockpitUiState.workspaceCollapsed;
+    return `
+      <section class="workspace-dock cockpit-workspace" id="cockpit-workspace" data-workspace-dock ${collapsed ? 'data-collapsed="true"' : ""}>
+        <div class="workspace-tabs" role="tablist" aria-label="Research workspace">
+          ${renderWorkspaceTabButtons("workspace-tab")}
+          <button type="button" class="workspace-collapse-toggle" data-workspace-collapse-toggle aria-expanded="${collapsed ? "false" : "true"}">${collapsed ? "Expand" : "Collapse"}</button>
+        </div>
+        <div class="workspace-body" ${collapsed ? "hidden" : ""}>
+          <section class="workspace-panel" data-workspace="scenario" ${cockpitUiState.activeWorkspace === "scenario" ? "" : "hidden"}>${panels.scenario}</section>
+          <section class="workspace-panel" data-workspace="ingest" ${cockpitUiState.activeWorkspace === "ingest" ? "" : "hidden"}>${panels.ingest}</section>
+          <section class="workspace-panel" data-workspace="history" ${cockpitUiState.activeWorkspace === "history" ? "" : "hidden"}>${panels.history}</section>
+          <section class="workspace-panel" data-workspace="trace" ${cockpitUiState.activeWorkspace === "trace" ? "" : "hidden"}>${panels.trace}</section>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderSelectionInspector() {
+    return `
+      <aside class="cockpit-inspector selection-inspector" id="selection-inspector" aria-label="Selected node or tendril inspector">
+        <div id="inspector"></div>
+      </aside>
+    `;
+  }
+
+  function bindCommandRail() {
+    bindScenarioControls();
+  }
+
+  // Research Cockpit V0 fix (Fable audit, PR #8): every cockpit-navigation
+  // re-render below goes through this one path, which (1) pulls in-progress
+  // draft input back into state first so it survives the rebuild, (2)
+  // performs the presentation-only re-render, then (3) restores keyboard
+  // focus to the control equivalent to the one just activated -- otherwise
+  // focus silently fell back to <body> on every tab/accordion click.
+  function rerenderCockpitNavigation(refocusSelector) {
+    syncFormDraftsFromDom();
+    if (!lastRenderArgs) return;
+    renderShell(...lastRenderArgs, false);
+    // Optional chaining only guards a missing element, not a missing method;
+    // the lightweight DOM harness used by tests/*.test.ts has no .focus(),
+    // so guard the method itself too.
+    const target = refocusSelector ? document.querySelector(refocusSelector) : null;
+    if (target && typeof target.focus === "function") {
+      target.focus();
+    }
+  }
+
+  function bindWorkspaceDock() {
+    document.querySelectorAll("[data-workspace-target]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const target = button.dataset.workspaceTarget;
+        if (!COCKPIT_WORKSPACES.includes(target)) return;
+        cockpitUiState.activeWorkspace = target;
+        // Selecting a workspace should always bring it into view, even if
+        // the dock was left collapsed from a prior session action.
+        cockpitUiState.workspaceCollapsed = false;
+        // classList isn't present on the lightweight DOM harness used by
+        // tests/*.test.ts, only on a real element -- fall back to the
+        // dock's tab selector, which always exists once rendered.
+        const ownClass = button.classList?.contains("rail-workspace-button")
+          ? "rail-workspace-button"
+          : "workspace-tab";
+        rerenderCockpitNavigation(`.${ownClass}[data-workspace-target="${target}"]`);
+      });
+    });
+
+    document.querySelector("[data-workspace-collapse-toggle]")?.addEventListener("click", () => {
+      cockpitUiState.workspaceCollapsed = !cockpitUiState.workspaceCollapsed;
+      rerenderCockpitNavigation("[data-workspace-collapse-toggle]");
+    });
+
+    document.querySelectorAll("[data-ingest-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const tab = button.dataset.ingestTab;
+        cockpitUiState.ingestTab = tab;
+        rerenderCockpitNavigation(`[data-ingest-tab="${tab}"]`);
+      });
+    });
+
+    document.querySelectorAll("[data-accordion-toggle]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const id = button.dataset.accordionToggle;
+        cockpitUiState.scenarioAccordion = cockpitUiState.scenarioAccordion === id ? null : id;
+        rerenderCockpitNavigation(`[data-accordion-toggle="${id}"]`);
+      });
+    });
+  }
+
   function renderShell(
     baselineGraph,
     event,
@@ -1402,129 +1765,25 @@
         )
       : new Set();
 
+    const workspacePanels = {
+      scenario: renderScenarioWorkspace(scenarioApplied),
+      ingest: renderIngestWorkspace(),
+      history: renderHistoryWorkspace(currentRun, comparisons),
+      trace: renderTraceWorkspace(event, baselineStep, currentStep, scenarioApplied, scenarioView, summary)
+    };
+
     app.innerHTML = `
-      <aside class="macro-panel">
-        <div class="product-block">
-          <p class="eyebrow">Local V0 Prototype</p>
-          <h1>Economic Mycelium</h1>
-          <p class="system-note">Private macro stress research view. Sample data only. No market-action guidance.</p>
-        </div>
-
-        <section class="summary-block">
-          <h2>Scenario</h2>
-          <div class="scenario-controls">
-            <button class="command-button primary" id="run-scenario" type="button" ${scenarioApplied ? "disabled" : ""}>Run Scenario</button>
-            <button class="command-button" id="reset-baseline" type="button" ${scenarioApplied ? "" : "disabled"}>Reset Baseline</button>
-          </div>
-          ${renderScenarioPresetControl(scenarioApplied)}
-          ${renderScenarioLaboratory(scenarioApplied)}
-          ${renderManualInputControls(scenarioApplied)}
-          ${renderEventInputControl()}
-          ${renderExternalSignalControl()}
-          <div class="metric-stack">
-            <div class="metric-row">
-              <span>Current event</span>
-              <strong>${event.label}</strong>
-            </div>
-            <div class="metric-row">
-              <span>View state</span>
-              <strong>${stateLabel}</strong>
-            </div>
-          </div>
-        </section>
-
-        ${renderRunHistoryPanel(currentRun)}
-
-        ${renderComparisonPanel(comparisons)}
-
-        <section class="summary-block">
-          <h2>Macro Summary</h2>
-          <div class="metric-stack">
-            <div class="metric-row">
-              <span>Average stress signal</span>
-              <strong>${formatStress(summary.averageStress)}</strong>
-            </div>
-            <div class="metric-row">
-              <span>Most pressured</span>
-              <strong>${summary.highestStressNode.label}</strong>
-            </div>
-          </div>
-        </section>
-
-        <section class="summary-block">
-          <h2>Top Stressed Nodes</h2>
-          ${renderTopNodes(summary.topNodes)}
-        </section>
-
-        <section class="summary-block">
-          <h2>Clusters</h2>
-          ${renderClusterSummary(currentStep.nodes, scenarioView?.cluster_stress_summary)}
-        </section>
-
-        ${renderEventMappingPanel()}
-
-        ${renderExternalSignalResultPanel()}
-
-        ${renderExplainabilityPanel(
-          event,
-          baselineStep.nodes,
-          currentStep,
-          scenarioApplied,
-          scenarioView?.causal_trace
-        )}
-
-        <section class="summary-block">
-          <h2>Distribution</h2>
-          ${renderDistribution(summary.distribution)}
-        </section>
-      </aside>
-
-      <main class="map-panel">
-        <header class="map-header">
-          <div>
-            <p class="eyebrow">${stateLabel} Research View</p>
-            <h2>${event.summary}</h2>
-          </div>
-          <div class="mode-chip">${getRuntimeModeLabel()}</div>
-        </header>
-        <section class="graph-canvas organic-stress-map" aria-label="Organic stress map">
-          <div class="organic-map-heading">
-            <span>Organic Stress Map V0</span>
-            <span>${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
-          </div>
-          ${renderOrganicRegions(currentStep.nodes, organicMap)}
-          ${renderEdges(baselineGraph, currentStep, organicMap)}
-          <div class="node-layer">
-            ${currentStep.nodes.map((node) => renderNodeButton(node, organicMap, changedSinceSelectedIds)).join("")}
-          </div>
-          <div class="organic-map-legend" aria-label="Organic Stress Map legend">
-            <span><i class="legend-root"></i>Root shock</span>
-            <span><i class="legend-direct"></i>Direct impact</span>
-            <span><i class="legend-downstream"></i>Downstream</span>
-            <span><i class="legend-calm"></i>Calm / unaffected</span>
-          </div>
-          <div class="map-tooltip" id="map-tooltip" role="status">Hover or select a stress body or tendril for deterministic trace detail.</div>
-        </section>
-        <section class="event-feed">
-          <div class="event-feed-header">
-            <h2>Causal Paths</h2>
-            <span>${event.label}</span>
-          </div>
-          <div class="feed-items">
-            ${renderEventFeed(
-              event,
-              currentStep,
-              scenarioApplied,
-              scenarioView?.event_feed_entries
-            )}
-          </div>
-        </section>
-      </main>
-
-      <aside class="inspector-panel" id="inspector"></aside>
+      ${renderCommandRail(scenarioApplied, stateLabel)}
+      <div class="cockpit-center">
+        ${renderMapWorkspace(baselineGraph, event, stateLabel, currentStep, organicMap, changedSinceSelectedIds)}
+        ${renderCurrentRunStrip(event, stateLabel, summary, organicMap)}
+        ${renderWorkspaceDock(workspacePanels)}
+      </div>
+      ${renderSelectionInspector()}
     `;
 
-    bindScenarioControls();
+    bindCommandRail();
+    bindWorkspaceDock();
     bindRunHistoryControls();
     bindNodeSelection(
       baselineStep.nodes,
@@ -2484,9 +2743,10 @@
       button.addEventListener("click", () => {
         const runId = button.dataset.runId;
         selectedHistoryRunId = selectedHistoryRunId === runId ? null : runId;
-        if (lastRenderArgs) {
-          renderShell(...lastRenderArgs, false);
-        }
+        // Cockpit workspace behavior rule: selecting a history run remains
+        // in the History workspace.
+        cockpitUiState.activeWorkspace = "history";
+        rerenderCockpitNavigation(`.run-history-row[data-run-id="${runId}"]`);
       });
     });
 
@@ -2499,13 +2759,17 @@
     runHistory.forEach((run) => {
       document.querySelector(`#compare-run-${run.runId}`)?.addEventListener("change", () => {
         toggleScenarioMatrixSelection(run.runId);
-        if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+        cockpitUiState.activeWorkspace = "history";
+        rerenderCockpitNavigation(`#compare-run-${run.runId}`);
       });
     });
 
     document.querySelector("#build-scenario-matrix")?.addEventListener("click", () => {
       buildScenarioMatrixFromSelection();
-      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+      // Cockpit workspace behavior rule: building a matrix remains in the
+      // History workspace.
+      cockpitUiState.activeWorkspace = "history";
+      rerenderCockpitNavigation("#build-scenario-matrix");
     });
   }
 

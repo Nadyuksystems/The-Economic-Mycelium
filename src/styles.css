@@ -7,6 +7,54 @@
   color: #202326;
   font-size: 16px;
   letter-spacing: 0;
+
+  /* Research Cockpit V0 visual language: semantic tokens per
+     docs/architecture/research-cockpit-v0-visual-language.md sections 3/4/8.
+     Light mode (mineral paper) is the default; dark mode (graphite/blue-green)
+     overrides via prefers-color-scheme below. Components should consume
+     these semantic roles rather than hard-coded colors where practical. */
+  --surface-app: #e9ede8;
+  --surface-map-surround: #dde4e1;
+  --surface-primary: #f8faf8;
+  --surface-raised: #ffffff;
+  --surface-inset: #f0f4f1;
+  --text-primary: #1c2524;
+  --text-secondary: #5c6966;
+  --text-tertiary: #7a8581;
+  --border-quiet: #d1dad5;
+  --border-strong: #2d6d62;
+  --accent-moss: #4e8a67;
+  --stress-material: #b76835;
+  --stress-high: #a84c43;
+  --state-calm: #5e8d89;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --motion-short: 160ms;
+  --motion-medium: 200ms;
+}
+
+/* Dark mode is intentionally NOT activated in this pass. The visual-language
+   doc's dark palette exists as semantic tokens above for a future pass, but
+   ~190 other rules in this file still use hard-coded light-mode hex colors
+   (command buttons, run-history rows, map header, etc.). Turning on
+   `prefers-color-scheme: dark` here left those unconverted rules mismatched
+   against the new dark tokens, producing near-invisible button labels and
+   history-row text for OS-dark users (Fable audit, PR #8). Re-enable only
+   once every remaining hard-coded color in this file is tokenized and a
+   full dark-mode pass is verified across the app. */
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
 }
 
 * {
@@ -29,12 +77,18 @@ button:disabled {
   opacity: 0.55;
 }
 
+/* Research Cockpit V0 shell: rail | dominant center map+workspace | inspector.
+   The shell is pinned to the viewport height; scrolling happens only inside
+   the rail (rarely), the inspector, and the workspace body -- never the map
+   or the shell itself. See docs/architecture/research-cockpit-v0.md section 3. */
 .app-shell {
   display: grid;
-  grid-template-columns: minmax(220px, 280px) minmax(420px, 1fr) minmax(260px, 340px);
-  gap: 14px;
-  min-height: 100vh;
-  padding: 14px;
+  grid-template-columns: minmax(180px, 220px) minmax(420px, 1fr) minmax(300px, 360px);
+  gap: var(--space-4);
+  height: 100vh;
+  padding: var(--space-4);
+  background: var(--surface-app);
+  overflow: hidden;
 }
 
 .loading {
@@ -48,30 +102,64 @@ button:disabled {
   color: #9d2d20;
 }
 
-.macro-panel,
-.inspector-panel,
-.map-panel {
+.cockpit-rail,
+.cockpit-inspector,
+.cockpit-center {
   min-width: 0;
+  min-height: 0;
 }
 
-.macro-panel,
-.inspector-panel {
+.cockpit-rail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  border: 1px solid #d4d9dd;
-  border-radius: 8px;
-  background: #fbfcfb;
-  padding: 16px;
+  gap: var(--space-5);
+  overflow-y: auto;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-primary);
+  padding: var(--space-4);
 }
 
-.map-panel {
+.cockpit-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-y: auto;
+  border: 1px solid var(--border-quiet);
+  border-left: 2px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-primary);
+  padding: var(--space-4);
+}
+
+.cockpit-center {
   display: grid;
-  grid-template-rows: auto minmax(480px, 1fr) minmax(170px, 22vh);
-  gap: 14px;
+  grid-template-rows: auto minmax(0, 1fr) auto minmax(160px, 34vh);
+  gap: var(--space-3);
+  min-height: 0;
 }
 
-.product-block h1,
+.cockpit-center:has(.workspace-dock[data-collapsed="true"]) {
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+/* The map keeps its pre-existing .graph-canvas 480px content min-height
+   (below, narrow breakpoint) for the non-pinned narrow layout, but inside
+   the pinned/fixed desktop and mid-width shell (>900px, .app-shell height:
+   100vh + overflow: hidden) that fixed minimum forced the map's grid row
+   past its `minmax(0, 1fr)` share at common laptop heights (e.g. 1280x800,
+   1366x768), painting the map/node-layer over the run strip and workspace
+   tab strip and blocking real clicks on them (Fable audit, PR #8). Letting
+   the map's own min-height go to 0 here lets the flexible row actually
+   shrink to the space the shell has; .graph-canvas's own
+   `overflow: hidden` still clips any internal content that doesn't fit. */
+@media (min-width: 901px) {
+  .cockpit-map.graph-canvas {
+    min-height: 0;
+  }
+}
+
+.rail-identity h1,
 .map-header h2,
 .summary-block h2,
 .event-feed h2,
@@ -80,10 +168,64 @@ button:disabled {
   letter-spacing: 0;
 }
 
-.product-block h1 {
-  color: #111518;
-  font-size: clamp(1.65rem, 2.5vw, 2.35rem);
-  line-height: 1;
+.rail-identity h1 {
+  color: var(--text-primary);
+  font-size: clamp(1.3rem, 1.8vw, 1.7rem);
+  line-height: 1.1;
+}
+
+.research-boundary {
+  color: var(--text-secondary);
+}
+
+.rail-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rail-commands {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rail-workspace-nav {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-quiet);
+}
+
+.rail-workspace-button {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-workspace-button:hover {
+  background: var(--surface-inset);
+}
+
+.rail-workspace-button.active {
+  border-left: 2px solid var(--accent-moss);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+}
+
+.rail-workspace-button:focus-visible,
+.workspace-tab:focus-visible,
+.workspace-subtab:focus-visible,
+.accordion-toggle:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 2px;
 }
 
 .map-header h2 {
@@ -222,18 +364,31 @@ button:disabled {
 .command-button {
   min-height: 38px;
   border: 1px solid #cbd2d6;
-  border-radius: 8px;
-  background: #ffffff;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   color: #20272c;
   font-size: 0.82rem;
   font-weight: 800;
   cursor: pointer;
+  transition: background var(--motion-short) ease, box-shadow var(--motion-short) ease;
 }
 
-.command-button.primary {
+.command-button.primary,
+.command-button--primary {
   border-color: #0f5d51;
   background: #0f5d51;
   color: #ffffff;
+}
+
+.command-button--quiet {
+  border-color: var(--border-quiet);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.command-button:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 2px;
 }
 
 .ranked-list,
@@ -360,6 +515,210 @@ button:disabled {
   color: #3d454b;
   font-size: 0.78rem;
   font-weight: 750;
+}
+
+/* Status chips: two-part dot/rule + literal text. Source/provenance chips
+   (mode, sample/fixture/live) are intentionally never colored the same as
+   stress-state chips (calm/material) -- see visual language doc section 3. */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 1px solid var(--border-quiet);
+  border-radius: 999px;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  padding: 4px 9px;
+  font-size: 0.72rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.status-chip--mode {
+  border-color: var(--border-strong);
+  color: var(--border-strong);
+}
+
+.status-chip--calm {
+  border-color: var(--state-calm);
+  color: var(--state-calm);
+}
+
+.status-chip--material {
+  border-color: var(--stress-material);
+  color: var(--stress-material);
+}
+
+.status-chip--stress {
+  color: var(--text-primary);
+}
+
+.current-run-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-primary);
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.current-run-strip strong {
+  color: var(--text-primary);
+}
+
+/* Workspace dock: capped-height, independently scrollable, collapsible
+   lower workspace directly under the map. Never grows to consume the map's
+   dominant area. See research-cockpit-v0.md section 3. */
+.workspace-dock {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-primary);
+  overflow: hidden;
+}
+
+.workspace-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border-quiet);
+  padding: var(--space-2) var(--space-3);
+}
+
+.workspace-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.8rem;
+  font-weight: 750;
+  cursor: pointer;
+  transition: border-color var(--motion-short) ease, color var(--motion-short) ease;
+}
+
+.workspace-tab:hover {
+  color: var(--text-primary);
+}
+
+.workspace-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent-moss);
+  color: var(--text-primary);
+}
+
+.workspace-collapse-toggle {
+  margin-left: auto;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.workspace-body {
+  overflow-y: auto;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.workspace-panel {
+  display: grid;
+  gap: var(--space-3);
+  animation: workspace-fade var(--motion-medium) ease;
+}
+
+.workspace-subtabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-quiet);
+  margin-bottom: var(--space-2);
+}
+
+.workspace-subtab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.workspace-subtab[aria-selected="true"] {
+  border-bottom-color: var(--accent-moss);
+  color: var(--text-primary);
+}
+
+.workspace-subtab-panel {
+  display: grid;
+  gap: var(--space-2);
+}
+
+@keyframes workspace-fade {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}
+
+/* Accordions: only one expanded by default; values are preserved when
+   collapsed since collapsing only changes presentation state. */
+.cockpit-accordion {
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-primary);
+  overflow: hidden;
+}
+
+.accordion-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: none;
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  padding: var(--space-2) var(--space-3);
+  font-size: 0.8rem;
+  font-weight: 750;
+  text-align: left;
+  cursor: pointer;
+}
+
+.accordion-chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: rotate(45deg);
+  transition: transform var(--motion-short) ease;
+}
+
+.accordion-toggle[aria-expanded="true"] .accordion-chevron {
+  transform: rotate(-135deg);
+}
+
+.accordion-body {
+  padding: var(--space-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-panel {
+    animation: none;
+  }
+
+  .accordion-chevron {
+    transition: none;
+  }
 }
 
 .graph-canvas {
@@ -1349,33 +1708,92 @@ tr.universal-pressure-point {
   color: #51585f;
 }
 
+/* Mid-width: compact rail plus a narrower inspector, map remains central.
+   research-cockpit-v0.md section 3, "Narrow-screen fallback" mid-width note. */
 @media (max-width: 1100px) {
   .app-shell {
-    grid-template-columns: minmax(230px, 280px) 1fr;
+    grid-template-columns: minmax(150px, 190px) minmax(360px, 1fr) minmax(250px, 300px);
   }
 
-  .inspector-panel {
-    grid-column: 1 / -1;
+  .rail-identity h1 {
+    font-size: 1.15rem;
   }
 }
 
-@media (max-width: 760px) {
+/* Below ~900px: compact top command bar, then map, then a selected-item
+   inspector sheet, then workspace tabs, then the active workspace body.
+   The map must appear before long form/history content; workspace contents
+   are never rendered as one long simultaneous vertical scroll (only the
+   active tab's panel is unhidden). research-cockpit-v0.md section 3. */
+@media (max-width: 900px) {
   .app-shell {
+    display: grid;
     grid-template-columns: 1fr;
-    padding: 10px;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+    padding: var(--space-2);
+    gap: var(--space-3);
   }
 
-  .map-panel {
-    grid-template-rows: auto minmax(560px, 68vh) minmax(190px, 24vh);
+  .cockpit-rail {
+    order: 1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    overflow: visible;
+    position: sticky;
+    top: 0;
+    z-index: 6;
   }
 
-  .map-header {
-    align-items: flex-start;
+  .rail-identity {
+    flex: 1 1 auto;
+  }
+
+  .rail-status,
+  .rail-commands {
+    flex: 0 0 auto;
+  }
+
+  .rail-workspace-nav {
+    display: none;
+  }
+
+  .cockpit-center {
+    display: contents;
+  }
+
+  .map-header.cockpit-command-bar {
+    order: 2;
     flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .cockpit-map {
+    order: 3;
+    min-height: min(68vh, 620px);
+  }
+
+  .cockpit-inspector {
+    order: 4;
+    max-height: 50vh;
+    border-left: none;
+    border-top: 2px solid var(--border-strong);
+  }
+
+  .current-run-strip {
+    order: 5;
+  }
+
+  .workspace-dock {
+    order: 6;
+    max-height: 44vh;
   }
 
   .graph-canvas {
-    min-height: 560px;
+    min-height: 480px;
   }
 
   .node-button {
