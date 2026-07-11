@@ -41,31 +41,15 @@
   --motion-medium: 200ms;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --surface-app: #0c1213;
-    --surface-map-surround: #0a1515;
-    --surface-primary: #111b1c;
-    --surface-raised: #162223;
-    --surface-inset: #0f1919;
-    --text-primary: #e3ece8;
-    --text-secondary: #a2b2ad;
-    --text-tertiary: #71817d;
-    --border-quiet: #263737;
-    --border-strong: #67b7a4;
-    --accent-moss: #78b97a;
-    --stress-material: #d28b4d;
-    --stress-high: #d56d62;
-    --state-calm: #70aaa6;
-    background: var(--surface-app);
-    color: var(--text-primary);
-  }
-
-  body {
-    background: var(--surface-app);
-  }
-}
+/* Dark mode is intentionally NOT activated in this pass. The visual-language
+   doc's dark palette exists as semantic tokens above for a future pass, but
+   ~190 other rules in this file still use hard-coded light-mode hex colors
+   (command buttons, run-history rows, map header, etc.). Turning on
+   `prefers-color-scheme: dark` here left those unconverted rules mismatched
+   against the new dark tokens, producing near-invisible button labels and
+   history-row text for OS-dark users (Fable audit, PR #8). Re-enable only
+   once every remaining hard-coded color in this file is tokenized and a
+   full dark-mode pass is verified across the app. */
 
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -157,6 +141,22 @@ button:disabled {
 
 .cockpit-center:has(.workspace-dock[data-collapsed="true"]) {
   grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+/* The map keeps its pre-existing .graph-canvas 480px content min-height
+   (below, narrow breakpoint) for the non-pinned narrow layout, but inside
+   the pinned/fixed desktop and mid-width shell (>900px, .app-shell height:
+   100vh + overflow: hidden) that fixed minimum forced the map's grid row
+   past its `minmax(0, 1fr)` share at common laptop heights (e.g. 1280x800,
+   1366x768), painting the map/node-layer over the run strip and workspace
+   tab strip and blocking real clicks on them (Fable audit, PR #8). Letting
+   the map's own min-height go to 0 here lets the flexible row actually
+   shrink to the space the shell has; .graph-canvas's own
+   `overflow: hidden` still clips any internal content that doesn't fit. */
+@media (min-width: 901px) {
+  .cockpit-map.graph-canvas {
+    min-height: 0;
+  }
 }
 
 .rail-identity h1,

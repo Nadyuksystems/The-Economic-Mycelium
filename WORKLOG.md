@@ -2,6 +2,64 @@
 
 ## 2026-07-10 America/Phoenix
 
+### Session 21 Research Cockpit V0 Fable Audit Fixes
+
+Status: complete
+
+Goal: fix the three confirmed defects from an adversarial regression audit (Claude Fable) of PR #8 (Session 20's Research Cockpit V0 implementation), without redesigning the cockpit, adding features, or touching backend/scenario/mapping/normalization/storage-key behavior.
+
+Audit findings (all reproduced independently before fixing):
+
+1. **HIGH -- workspace tabs click-blocked by the map at common desktop sizes.** The pinned desktop shell (`.app-shell { height: 100vh; overflow: hidden; }`) combined with the map's pre-existing `.graph-canvas { min-height: 480px; }` forced the map's flexible grid row past its `minmax(0, 1fr)` share at heights like 1280x800/1366x768, painting the map/node-layer over the run strip and workspace tab strip. `document.elementFromPoint` at a workspace tab's center returned `.node-layer`, not the tab; real clicks landed on the map instead.
+2. **HIGH -- dark mode half-enabled and unreadable.** Session 20 activated `@media (prefers-color-scheme: dark)` (including `color-scheme: dark`) while ~190 other rules in `src/styles.css` still used hard-coded light-mode hex colors. Five unmodified `.command-button`s (Map & Run Event, Load Fixture Signal, Fetch Live (FRED), Build Comparison Matrix, Load Scenario) rendered a dark background with a hard-coded dark-on-dark text color (`#20272c`), and Run History rows rendered translucent-white text on a light background -- both effectively invisible for OS-dark users.
+3. **MEDIUM-HIGH -- form drafts wiped by pure navigation.** Every cockpit-navigation handler (workspace tab, ingest sub-tab, accordion toggle, history row/compare/matrix selection) called `renderShell(...lastRenderArgs, false)` without first syncing the visible DOM controls' current values back into the module-level draft state those controls render from. Typing event text, setting a manual input, or picking a non-default scenario preset and then switching workspace tabs and back silently reset the control to its last-known state value (blank/0/default), even though `Run Scenario` itself still read from the DOM directly and so was unaffected.
+
+Fixed:
+
+- **Fix 1** (`src/styles.css`): added `@media (min-width: 901px) { .cockpit-map.graph-canvas { min-height: 0; } }` -- a higher-specificity, viewport-scoped override that lets the map's flexible grid row actually shrink to whatever the pinned shell has available, instead of forcing 480px regardless of space. `.graph-canvas`'s own `overflow: hidden` still clips any internal content that doesn't fit. Left the narrow-breakpoint (`max-width: 900px`) `.cockpit-map { min-height: min(68vh, 620px); }` and `.graph-canvas { min-height: 480px; }` overrides untouched, since that layout is not pinned/clipped and had no overlap.
+- **Fix 2** (`src/styles.css`): removed the `@media (prefers-color-scheme: dark)` block entirely (both the dark token overrides and `color-scheme: dark`) and replaced it with a comment explaining why -- the semantic light tokens defined in `:root` are kept as-is for a future, fully-tokenized dark pass, but automatic dark activation is deferred rather than partially patched.
+- **Fix 3** (`src/app.js`): added `syncFormDraftsFromDom()`, which reads `#event-text-input`, `[data-manual-input]` (via the existing `readManualInputs()`), `#scenario-preset` (via the existing `readSelectedEventId()`), `#fixture-signal-select`, and `#live-series-id-input` back into their existing module-level state variables. Added `rerenderCockpitNavigation(refocusSelector)`, which calls `syncFormDraftsFromDom()` before `renderShell`, then restores focus to the equivalent control after re-render (guarding for the lightweight DOM-harness mocks in `tests/*.test.ts`, which have no `classList`/`focus`). Every pure-navigation call site in `bindWorkspaceDock` and `bindRunHistoryControls` (workspace tab, ingest sub-tab, accordion toggle, dock collapse toggle, history row select, compare checkbox, build-matrix button) now goes through this one path instead of calling `renderShell` directly.
+
+Minor fixes applied in the same pass (all requested as low-risk, non-blocking cleanups):
+
+- Focus no longer silently falls to `<body>` after a workspace/accordion/tab click; `rerenderCockpitNavigation` restores it to the just-activated control.
+- The command rail's workspace-navigation buttons are now plain buttons with `aria-current` (not a second `role="tab"`/`role="tablist"` set) -- the workspace dock's own tab strip is the one real tablist for workspace selection; both still share the same `data-workspace-target` click binding.
+- Clicking any workspace tab now also sets `cockpitUiState.workspaceCollapsed = false`, so selecting a workspace always opens the dock even if it was left collapsed.
+
+Preserved (unchanged by this pass):
+
+- No backend file, scenario/event-mapping/signal-normalization logic, storage key, or data contract was touched.
+- `cockpitUiState` remains in-memory only; `syncFormDraftsFromDom()` only mirrors already-visible DOM values into pre-existing state variables (`eventInputText`, `manualInputs`, `selectedEventId`, `selectedFixtureSignalIndex`, `liveSeriesIdInput`) -- it introduces no new state, no persistence, and no scenario/mapping computation.
+- Run Scenario, Reset Baseline, Scenario Laboratory, Manual Event Ingestion, External Signal ingestion (fixture and Backend-mode-only live fetch), selected-node/tendril inspector, run history/comparison/matrix, and report export are all unchanged in logic; only two pre-existing helper functions (`readManualInputs`, `readSelectedEventId`) gained a second caller.
+
+Tests added (`tests/researchCockpit.test.ts`, 5 new -- 65 total JS tests):
+
+- Event text draft survives switching workspace tabs away and back.
+- Manual input draft survives an accordion toggle and workspace navigation.
+- Scenario preset selection survives workspace navigation away and back.
+- External signal fixture selection and live series id draft survive workspace navigation.
+- Clicking a workspace tab while the dock is collapsed opens the dock.
+
+The lightweight regex-based DOM harness in `tests/researchCockpit.test.ts` was also extended (`extractInitialValue`) so a freshly-built mock element seeds its `.value` from the actual rendered HTML (textarea content, input `value=`, select's `selected` option) instead of always defaulting to `""`. Without this, the harness's own fidelity gap -- not the app -- would make a draft-retention assertion pass or fail regardless of whether the fix worked, since a real browser recreates elements from `innerHTML` with their parsed initial value intact and this mock previously did not.
+
+Verification:
+
+- `npm test` passed with 65 JavaScript tests (60 prior + 5 new) and 60 backend tests (unchanged -- no backend file was touched).
+- `node --check src/app.js` passed. `python -m compileall -q backend` passed. `git diff --check` reported no whitespace errors (one benign LF/CRLF `git` warning on `tests/researchCockpit.test.ts`, not an error).
+- Manual browser verification (Claude Code's browser preview tool; `uvicorn backend.main:app --port 8000` + `node server.mjs` on port 5173, run from this session's own worktree):
+  - **Fix 1, Backend mode, 1280x800**: `.cockpit-map` bottom (421px) is above `.current-run-strip` top (433px) -- no overlap; `elementFromPoint` at the center of all four workspace tabs (Scenario/Ingest/History/Trace) returned the tab itself. Real coordinate-based mouse clicks (via ref-targeted `computer` clicks, not `element.click()`) on all four tabs correctly switched the active workspace (confirmed via `aria-selected` and panel content, e.g. Trace showed "Macro Summary").
+  - **Fix 1, Backend mode, 1366x768**: same result -- map bottom 400px vs. strip top 412px, all four tabs hit-tested and real-clicked correctly.
+  - **Fix 1, Local fallback mode, 1280x800**: map/strip gap -12px (i.e. a 12px clear gap, no overlap); the History tab hit-tested and real-clicked correctly.
+  - **Fix 2**: with the browser's emulated dark color scheme active, `document.documentElement`'s computed `color-scheme` remained `light` and every previously-unreadable control (Map & Run Event, Load Fixture Signal, Build Comparison Matrix, the scenario preset `<select>`) rendered a white background with dark text -- fully readable.
+  - **Fix 3, via real typed/clicked interaction (Backend mode, 1366x768)**: typed "Port strike hits West Coast shipping." into the event textarea, real-clicked Trace then back to Ingest -- text survived. Set the scenario preset to "Port strike & shipping shock" via `form_input`, real-clicked Ingest then History then back to Scenario -- selection survived at every step. Opened the Manual Inputs accordion, filled `rates_up = 0.4`, toggled the Laboratory accordion, real-clicked History then back to Scenario -- value survived. Clicked Run Scenario with both a non-default preset and a nonzero manual input set: correctly ran as "Manual controlled scenario" (manual input takes priority over preset, matching the pre-existing, unchanged rule) rather than the port-strike preset. Reset Baseline correctly cleared both the manual input (back to `0`) and the preset (back to `fed-rate-hike-v0`).
+  - **Backend mode / Local fallback mode general re-check**: Run Scenario and Reset Baseline both work in each mode; `#fetch-live-signal` stays disabled with its explanatory note in Local fallback mode. Zero console errors were captured across the entire verification pass in either mode.
+  - Screenshot capture (`computer{action:"screenshot"}`) timed out repeatedly this session (a tool-side issue, reproduced across two fresh tabs and confirmed unrelated to the app); real-click verification was instead performed via `read_page`-obtained element `ref`s passed to `computer{action:"left_click", ref:...}`, which dispatches a genuine coordinate-based click through the browser rather than `element.click()`, combined with `elementFromPoint` hit-testing for the exact geometry check the audit required.
+
+Known risks (carried forward, not introduced by this pass):
+
+- The command rail is still a single fixed width rather than the spec's two-state collapsed/expanded sizing (a pre-existing, previously-documented Session 20 deviation, unrelated to this audit).
+- Dark mode remains unimplemented (intentionally, per Fix 2) until a full tokenization/audit pass converts the ~190 remaining hard-coded light-mode colors in `src/styles.css`.
+
 ### Session 20 Research Cockpit V0 Implementation
 
 Status: complete

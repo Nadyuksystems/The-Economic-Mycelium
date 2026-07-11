@@ -322,6 +322,38 @@
       : SCENARIO_PRESETS[0].id;
   }
 
+  // Research Cockpit V0 fix (Fable audit, PR #8): workspace tab switches,
+  // accordion toggles, and history/compare selection all trigger a pure
+  // presentation re-render via renderShell, which rebuilds every control
+  // from these module-level draft variables rather than from the DOM. Before
+  // any such re-render, pull whatever the user currently has typed/selected
+  // in still-mounted draft controls back into state, so switching tabs never
+  // silently discards an in-progress event description, manual input, or
+  // preset/signal selection. This never runs any scenario/mapping/fetch
+  // logic -- it only keeps existing draft state variables in sync with the
+  // DOM the user is looking at.
+  function syncFormDraftsFromDom() {
+    const eventInput = document.querySelector("#event-text-input");
+    if (eventInput) eventInputText = eventInput.value;
+
+    if (document.querySelector("[data-manual-input]")) {
+      manualInputs = readManualInputs();
+    }
+
+    if (document.querySelector("#scenario-preset")) {
+      selectedEventId = readSelectedEventId();
+    }
+
+    const fixtureSelect = document.querySelector("#fixture-signal-select");
+    if (fixtureSelect) {
+      const index = Number(fixtureSelect.value);
+      if (Number.isInteger(index)) selectedFixtureSignalIndex = index;
+    }
+
+    const liveSeriesInput = document.querySelector("#live-series-id-input");
+    if (liveSeriesInput) liveSeriesIdInput = liveSeriesInput.value;
+  }
+
   function getLoadedLibraryScenario() {
     return window.EconomicMyceliumScenarioLibrary?.getScenario(loadedLibraryScenarioId) ?? null;
   }
@@ -1478,6 +1510,25 @@
     ).join("");
   }
 
+  function renderRailWorkspaceButtons() {
+    // The dock's own `.workspace-tabs` (rendered by renderWorkspaceDock) is
+    // the one real tablist for workspace navigation. These rail buttons are
+    // a second, always-visible way to reach the same targets, so they are
+    // plain buttons with aria-current rather than a second role="tab" set --
+    // two tablists for one selection state confused assistive tech (Fable
+    // audit, PR #8).
+    return COCKPIT_WORKSPACES.map(
+      (workspace) => `
+        <button
+          type="button"
+          class="rail-workspace-button${cockpitUiState.activeWorkspace === workspace ? " active" : ""}"
+          data-workspace-target="${workspace}"
+          aria-current="${cockpitUiState.activeWorkspace === workspace ? "true" : "false"}"
+        >${COCKPIT_WORKSPACE_LABELS[workspace]}</button>
+      `
+    ).join("");
+  }
+
   function renderCommandRail(scenarioApplied, stateLabel) {
     return `
       <nav class="cockpit-rail" aria-label="Command rail">
@@ -1494,8 +1545,8 @@
           <button class="command-button command-button--primary primary" id="run-scenario" type="button" ${scenarioApplied ? "disabled" : ""}>Run Scenario</button>
           <button class="command-button command-button--quiet" id="reset-baseline" type="button" ${scenarioApplied ? "" : "disabled"}>Reset Baseline</button>
         </div>
-        <div class="rail-workspace-nav" role="tablist" aria-label="Workspace navigation">
-          ${renderWorkspaceTabButtons("rail-workspace-button")}
+        <div class="rail-workspace-nav" aria-label="Workspace navigation">
+          ${renderRailWorkspaceButtons()}
         </div>
       </nav>
     `;
@@ -1573,25 +1624,54 @@
     bindScenarioControls();
   }
 
+  // Research Cockpit V0 fix (Fable audit, PR #8): every cockpit-navigation
+  // re-render below goes through this one path, which (1) pulls in-progress
+  // draft input back into state first so it survives the rebuild, (2)
+  // performs the presentation-only re-render, then (3) restores keyboard
+  // focus to the control equivalent to the one just activated -- otherwise
+  // focus silently fell back to <body> on every tab/accordion click.
+  function rerenderCockpitNavigation(refocusSelector) {
+    syncFormDraftsFromDom();
+    if (!lastRenderArgs) return;
+    renderShell(...lastRenderArgs, false);
+    // Optional chaining only guards a missing element, not a missing method;
+    // the lightweight DOM harness used by tests/*.test.ts has no .focus(),
+    // so guard the method itself too.
+    const target = refocusSelector ? document.querySelector(refocusSelector) : null;
+    if (target && typeof target.focus === "function") {
+      target.focus();
+    }
+  }
+
   function bindWorkspaceDock() {
     document.querySelectorAll("[data-workspace-target]").forEach((button) => {
       button.addEventListener("click", () => {
         const target = button.dataset.workspaceTarget;
         if (!COCKPIT_WORKSPACES.includes(target)) return;
         cockpitUiState.activeWorkspace = target;
-        if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+        // Selecting a workspace should always bring it into view, even if
+        // the dock was left collapsed from a prior session action.
+        cockpitUiState.workspaceCollapsed = false;
+        // classList isn't present on the lightweight DOM harness used by
+        // tests/*.test.ts, only on a real element -- fall back to the
+        // dock's tab selector, which always exists once rendered.
+        const ownClass = button.classList?.contains("rail-workspace-button")
+          ? "rail-workspace-button"
+          : "workspace-tab";
+        rerenderCockpitNavigation(`.${ownClass}[data-workspace-target="${target}"]`);
       });
     });
 
     document.querySelector("[data-workspace-collapse-toggle]")?.addEventListener("click", () => {
       cockpitUiState.workspaceCollapsed = !cockpitUiState.workspaceCollapsed;
-      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+      rerenderCockpitNavigation("[data-workspace-collapse-toggle]");
     });
 
     document.querySelectorAll("[data-ingest-tab]").forEach((button) => {
       button.addEventListener("click", () => {
-        cockpitUiState.ingestTab = button.dataset.ingestTab;
-        if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+        const tab = button.dataset.ingestTab;
+        cockpitUiState.ingestTab = tab;
+        rerenderCockpitNavigation(`[data-ingest-tab="${tab}"]`);
       });
     });
 
@@ -1599,7 +1679,7 @@
       button.addEventListener("click", () => {
         const id = button.dataset.accordionToggle;
         cockpitUiState.scenarioAccordion = cockpitUiState.scenarioAccordion === id ? null : id;
-        if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+        rerenderCockpitNavigation(`[data-accordion-toggle="${id}"]`);
       });
     });
   }
@@ -2666,9 +2746,7 @@
         // Cockpit workspace behavior rule: selecting a history run remains
         // in the History workspace.
         cockpitUiState.activeWorkspace = "history";
-        if (lastRenderArgs) {
-          renderShell(...lastRenderArgs, false);
-        }
+        rerenderCockpitNavigation(`.run-history-row[data-run-id="${runId}"]`);
       });
     });
 
@@ -2682,7 +2760,7 @@
       document.querySelector(`#compare-run-${run.runId}`)?.addEventListener("change", () => {
         toggleScenarioMatrixSelection(run.runId);
         cockpitUiState.activeWorkspace = "history";
-        if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+        rerenderCockpitNavigation(`#compare-run-${run.runId}`);
       });
     });
 
@@ -2691,7 +2769,7 @@
       // Cockpit workspace behavior rule: building a matrix remains in the
       // History workspace.
       cockpitUiState.activeWorkspace = "history";
-      if (lastRenderArgs) renderShell(...lastRenderArgs, false);
+      rerenderCockpitNavigation("#build-scenario-matrix");
     });
   }
 

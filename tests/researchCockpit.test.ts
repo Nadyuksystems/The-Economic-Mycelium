@@ -24,6 +24,38 @@ function makeDomHarness() {
   const listeners = new Map<string, () => void>();
   const elements = new Map<string, any>();
 
+  // A real browser recreating elements from innerHTML gives each one its
+  // parsed-from-markup initial value (a textarea's text content, an input's
+  // value attribute, a select's selected option) -- this lightweight harness
+  // otherwise always defaults a freshly-built element's .value to "", which
+  // would make a draft-retention test pass or fail on harness fidelity
+  // rather than on whether the app actually re-embeds the current draft in
+  // its own re-rendered HTML. This seeds that initial value from `html` so
+  // the tests exercise the real question.
+  function extractInitialValue(key: string): string {
+    const idMatch = key.match(/^#([\w-]+)$/);
+    if (idMatch) {
+      const id = idMatch[1];
+      const textareaMatch = html.match(new RegExp(`<textarea id="${id}"[^>]*>([\\s\\S]*?)</textarea>`));
+      if (textareaMatch) return textareaMatch[1];
+      const selectMatch = html.match(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`));
+      if (selectMatch) {
+        const optionMatch = selectMatch[1].match(/<option value="([^"]*)"\s+selected>/);
+        return optionMatch ? optionMatch[1] : "";
+      }
+      const inputMatch = html.match(new RegExp(`<input id="${id}"[^>]*?\\svalue="([^"]*)"`));
+      if (inputMatch) return inputMatch[1];
+      return "";
+    }
+    const dataAttrMatch = key.match(/^\[(data-[\w-]+)="([^"]*)"\]$/);
+    if (dataAttrMatch) {
+      const [, attr, value] = dataAttrMatch;
+      const inputMatch = html.match(new RegExp(`<input ${attr}="${value}"[^>]*?\\svalue="([^"]*)"`));
+      if (inputMatch) return inputMatch[1];
+    }
+    return "";
+  }
+
   function makeElement(key: string, dataset: Record<string, string> = {}) {
     if (elements.has(key)) {
       const existing = elements.get(key);
@@ -31,7 +63,7 @@ function makeDomHarness() {
       return existing;
     }
     const element = {
-      value: "",
+      value: extractInitialValue(key),
       dataset: { ...dataset },
       addEventListener(_type: string, handler: () => void) {
         listeners.set(key, handler);
@@ -302,4 +334,96 @@ test("scenario controls (preset, laboratory, manual inputs) render inside Scenar
   assert.match(scenarioHtml, /Scenario Laboratory/);
   assert.match(scenarioHtml, /Manual inputs/);
   assert.match(scenarioHtml, /id="scenario-preset"/);
+});
+
+// Fable audit fixes (PR #8): pure cockpit navigation (workspace tab switch,
+// accordion toggle) must never discard an in-progress draft. These tests
+// type/select a draft, navigate away and back, and assert the re-rendered
+// HTML still reflects it.
+
+function workspaceTargetButtons(document: any, target: string) {
+  return document.querySelectorAll("[data-workspace-target]").filter(
+    (element: any) => element.dataset.workspaceTarget === target
+  );
+}
+
+test("event text draft survives switching workspace tabs away and back", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  await clickAndSettle(workspaceTargetButtons(document, "ingest")[0]);
+  const eventInput = document.querySelector("#event-text-input");
+  eventInput.value = "Port strike hits West Coast shipping.";
+
+  await clickAndSettle(workspaceTargetButtons(document, "trace")[0]);
+  await clickAndSettle(workspaceTargetButtons(document, "ingest")[0]);
+
+  const html = getHtml();
+  assert.match(
+    html,
+    /<textarea id="event-text-input"[^>]*>Port strike hits West Coast shipping\.<\/textarea>/
+  );
+});
+
+test("manual input draft survives an accordion toggle and workspace navigation", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  const manualToggle = document
+    .querySelectorAll("[data-accordion-toggle]")
+    .filter((element: any) => element.dataset.accordionToggle === "manual")[0];
+  await clickAndSettle(manualToggle);
+
+  const rateInput = document
+    .querySelectorAll("[data-manual-input]")
+    .filter((element: any) => element.dataset.manualInput === "rates_up")[0];
+  rateInput.value = "0.4";
+
+  const labToggle = document
+    .querySelectorAll("[data-accordion-toggle]")
+    .filter((element: any) => element.dataset.accordionToggle === "laboratory")[0];
+  await clickAndSettle(labToggle);
+  await clickAndSettle(workspaceTargetButtons(document, "history")[0]);
+  await clickAndSettle(workspaceTargetButtons(document, "scenario")[0]);
+
+  const html = getHtml();
+  assert.match(html, /data-manual-input="rates_up"[^>]*value="0\.4"/);
+});
+
+test("scenario preset selection survives workspace navigation away and back", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  document.querySelector("#scenario-preset").value = "port-strike-v0";
+
+  await clickAndSettle(workspaceTargetButtons(document, "ingest")[0]);
+  await clickAndSettle(workspaceTargetButtons(document, "scenario")[0]);
+
+  const html = getHtml();
+  assert.match(html, /<option value="port-strike-v0" selected>/);
+});
+
+test("external signal fixture selection and live series id draft survive workspace navigation", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  await clickAndSettle(workspaceTargetButtons(document, "ingest")[0]);
+  document.querySelector("#fixture-signal-select").value = "1";
+  document.querySelector("#live-series-id-input").value = "DCOILWTICO";
+
+  await clickAndSettle(workspaceTargetButtons(document, "scenario")[0]);
+  await clickAndSettle(workspaceTargetButtons(document, "ingest")[0]);
+
+  const html = getHtml();
+  assert.match(html, /<option value="1" selected>/);
+  assert.match(html, /id="live-series-id-input"[^>]*value="DCOILWTICO"/);
+});
+
+test("clicking a workspace tab while the dock is collapsed opens the dock", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+
+  await clickAndSettle(document.querySelector("[data-workspace-collapse-toggle]"));
+  assert.match(getHtml(), /class="workspace-body" hidden/);
+
+  await clickAndSettle(workspaceTargetButtons(document, "trace")[0]);
+
+  const html = getHtml();
+  assert.doesNotMatch(html, /class="workspace-body" hidden/);
+  assert.equal(isWorkspaceHidden(html, "trace"), false);
 });
