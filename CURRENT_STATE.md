@@ -1,10 +1,16 @@
 # Current State
 
-Last updated: 2026-07-10 America/Phoenix
+Last updated: 2026-07-18 America/Phoenix
 
 ## Handoff Status
 
 Status: COMPLETE
+
+Session 23 (V1 Data and Reliability Definition) is complete. `docs/architecture/v1-data-reliability-definition.md` defines V1 as a trustworthy local macro-data pipeline over the existing deterministic engine: versioned source registry, immutable raw snapshots, canonical observations with distinct observation/publication/retrieval/vintage times, explicit transformation rules, validation/quarantine behavior, last-known-good semantics, revision preservation, reproducible run manifests, phased FRED/BLS/BEA/SEC source expansion, reliability exit gates, and an exact backend-and-tests-only V1.0 first session. No runtime data contract, route, adapter, engine, or frontend behavior changed in Session 23.
+
+Session 22 (UI Compression Polish Pass) is complete on `agent/ui-compression-polish`. The CSS-only patch returns vertical space to the Organic Stress Map, closes the fractional 900-901px breakpoint gap, and compacts map cards at laptop heights. Final Chrome verification found that the first compact-card rule appeared before the base `.node-button` rule and was therefore overridden; moving the media block below the base rule fixed the confirmed cascade defect. At both 1280x800 and 1366x768, Browser-mode geometry then reported zero card overlaps, every workspace tab hit-tested to itself and activated correctly, body width equaled viewport width, and the app produced no console warning/error of its own in Backend and Local fallback modes. The user's direct Chrome visual check also reported that the layout was substantially improved with no visible collisions. Automated verification remains green (65 JS + 60 backend; syntax/diff checks clean).
+
+Next implementation session: V1.0 Data Contract and Snapshot Foundation, exactly as scoped in `docs/architecture/v1-data-reliability-definition.md`. Keep it backend-and-tests-only: define the source/observation/validation/manifest contracts, register the two existing FRED series, add immutable checksummed fixture snapshots and offline replay, and prove failure behavior before adding another provider or UI.
 
 Sessions 20 and 21 (Research Cockpit V0 Implementation + Fable Audit Fixes) are merged to `main` as squash commit `80dac4f` (PR #8: `https://github.com/marknadyuk-tech/The-Economic-Mycelium/pull/8`; CI `test` check passed on the PR head before merge; Fable re-audit verdict on the fixed head was approve/safe-to-merge). Details below.
 

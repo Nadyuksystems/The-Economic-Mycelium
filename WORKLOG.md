@@ -1,5 +1,72 @@
 # Worklog
 
+## 2026-07-18 America/Phoenix
+
+### Session 23 V1 Data and Reliability Definition
+
+Status: complete; architecture/documentation only.
+
+Defined:
+
+- Added `docs/architecture/v1-data-reliability-definition.md`.
+- Defined V1 as an official-observation-to-reproducible-causal-trace pipeline over the unchanged deterministic engine.
+- Specified a versioned source registry, immutable checksummed raw snapshots, a canonical observation contract, explicit transformation rules, validation severities, quarantine/last-known-good/revision behavior, and reproducible scenario manifests.
+- Sequenced source expansion: harden FRED/ALFRED first, then BLS, BEA structural calibration, and later SEC company evidence; deferred noisy event feeds and heavy infrastructure.
+- Defined V1.0 through V1.4 exit gates and a measurable reliability scorecard.
+- Scoped the first implementation session to backend/contracts/tests only, using the two already-supported FRED series and offline fixture replay before adding any provider, database, or UI.
+
+Preserved:
+
+- No runtime contract, backend route, adapter, engine, scenario behavior, frontend behavior, or research boundary changed.
+- `index.html`, Backend mode, Local fallback mode, deterministic causal authority, and no-advice constraints remain hard boundaries.
+
+### Session 22 UI Compression Polish Closure
+
+Status: complete.
+
+Additional confirmed defect and fix:
+
+- Final Chrome measurement showed that the laptop compact-card media rule was declared before the base `.node-button` styles, so the later base width/min-height/type rules overrode it. At 1280x800 the browser still measured two geometric overlaps despite the layout looking substantially better.
+- Moved the compact media block below the base node-card rules. This was a CSS cascade-order fix only; values and scope were unchanged.
+
+Final Chrome verification:
+
+- Backend mode at 1280x800: zero map-card overlaps; all four workspace tabs hit-tested to themselves and activated correctly; `body.scrollWidth` equaled viewport width; no app-origin console warning/error.
+- Backend mode at 1366x768: zero map-card overlaps; all four tabs hit-tested correctly; no horizontal overflow; navigation worked.
+- Local fallback mode at 1366x768: zero map-card overlaps; all four tabs hit-tested and activated correctly; no horizontal overflow; no app-origin console warning/error.
+- User's direct Chrome visual check reported the revised cockpit was substantially better with no visible collisions.
+
+## 2026-07-10 America/Phoenix
+
+### Session 22 UI Compression Polish Pass
+
+Status: open -- implementation and automated verification complete; post-change live-browser verification remains.
+
+Goal: improve the merged Research Cockpit V0 only where a real browser audit confirmed density or hierarchy defects, without adding features or changing backend, scenario, ingestion, history, storage, or research-boundary behavior.
+
+Confirmed before editing:
+
+- At 1280x800 the center map was 636x298 while the open lower workspace consumed 272px (34vh). Three pairs of map cards geometrically overlapped: Liquidity/Inflation, Labor/Commodities, and Labor/Market Sentiment. The collisions visibly truncated or crowded labels on the product's primary surface.
+- The previously documented breakpoint used `max-width: 900px` and `min-width: 901px`, leaving a fractional-width gap under browser zoom where neither map-min-height rule applied.
+
+Changed (`src/styles.css` only):
+
+- Reduced the open desktop workspace track from 34vh to 30vh (still independently scrollable and still capped by the existing 160px minimum), returning vertical space to the Organic Stress Map.
+- Changed the desktop map override to `min-width: 900.01px`, closing the fractional gap above the existing `max-width: 900px` narrow layout.
+- Added a laptop-height-only (`min-width: 900.01px` and `max-height: 850px`) compact map-card treatment: 96-112px width, 40px minimum height, tighter padding/gap, and proportionally smaller label/value type. Graph positions, roles, selection, causal logic, and interaction behavior are unchanged.
+
+Preserved:
+
+- No JavaScript, backend, route, contract, scenario math, event/signal normalization, run-history, report, persistence, advice-boundary, or runtime-mode behavior changed.
+- Backend/local fallback parity remains untouched because this pass is CSS-only.
+
+Verification:
+
+- Pre-change live browser audit in Backend mode at 1280x800 measured the exact map/workspace rectangles and card collisions above and captured the visible cockpit state.
+- `npm.cmd test`: 65 JS tests and 60 backend tests passed.
+- `node --check src/app.js` and `git diff --check` passed.
+- Post-change localhost reload was blocked by the in-app browser URL policy. Do not call the session complete until a real browser confirms at 1280x800 and 1366x768 that card labels no longer collide, workspace tabs remain hit-testable, and both Backend and Local fallback modes remain console-clean.
+
 ## 2026-07-10 America/Phoenix
 
 ### Session 21 Research Cockpit V0 Fable Audit Fixes
