@@ -1,5 +1,11 @@
 # External Data Adapter Live V0
 
+> V1 reliability update: `POST /signal/fetch-live` now preserves this document's
+> successful response contract while routing provider payloads through source
+> registration, immutable raw snapshots, deterministic replay/validation,
+> checksummed ingestion manifests, and atomic latest-known-good promotion. See
+> `v1-data-reliability-definition.md`.
+
 External Data Adapter Live V0 adds an opt-in live fetch from the real FRED
 API and a frontend "External Signal" panel on top of Session 16's static
 External Data Adapter V0. Static-fixture-only is no longer the full story —

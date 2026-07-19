@@ -2,6 +2,45 @@
 
 ## 2026-07-18 America/Phoenix
 
+### Session 25 V1.0 Live Snapshot and Manifest Integration
+
+Status: complete.
+
+Implemented:
+
+- Refactored `backend/fred_client.py` so live transport returns the provider payload while preserving `fetch_latest_observation` and its existing redacted error behavior.
+- Added `backend/live_ingestion.py`, which enforces registry membership before network access and routes a successful FRED payload through immutable raw snapshot storage, deterministic replay/validation, immutable manifest persistence, and latest-known-good promotion.
+- Added `backend/ingestion_store.py` with canonical checksums, path containment, immutable ingestion manifests, and atomic latest-known-good pointers.
+- Extended `IngestionManifest` with event and causal-trace checksums and added a validated `LatestGoodRecord` pointer contract.
+- Routed `POST /signal/fetch-live` through the V1 pipeline without changing its successful browser response contract or moving the FRED key outside the backend transport boundary.
+- Kept all runtime snapshot, manifest, and latest-good files under the existing ignored local data tree.
+
+Failure behavior proved:
+
+- A malformed provider payload is retained as quarantined raw evidence but produces no manifest and cannot replace the latest-known-good pointer.
+- An upstream HTTP failure writes no raw snapshot or manifest.
+- An unregistered series is rejected before any network request.
+- A failed latest-good promotion preserves the prior pointer.
+- Manifest loading verifies the manifest, raw snapshot, event, and causal-trace checksums.
+- Validation and persistence failures return bounded, path-free API errors; no secret or full request URL is persisted or returned.
+
+Preserved:
+
+- The existing `SignalIngestionResult` response shape, deterministic normalizer, scenario engine, graph, frontend, direct-open fallback, and Local fallback mode are unchanged.
+- No BLS/BEA adapter, database, new series, retry system, or frontend feature was added.
+
+Verification:
+
+- `npm.cmd test`: 65 JavaScript tests and 83 backend tests passed.
+- `python -m compileall -q backend`, `node --check src/app.js`, and `git diff --check` passed.
+- Persistence-path secret audit found no `FRED_API_KEY` or `api_key` reference in the new storage/replay boundary.
+- The test-suite non-loopback network guard remained active.
+
+V1.0 exit:
+
+- V1.0 is complete. The existing live FRED path now produces immutable source evidence and a reproducible checksummed manifest, and failed or malformed fetches cannot displace latest-known-good state.
+- The next recommended slice is V1.1 source-pack design and review: approve exact series, transformations, freshness policies, and UI provenance fields before expanding provider or frontend scope.
+
 ### Session 24 V1.0 Data Contract and Snapshot Foundation
 
 Status: open -- foundation slice complete; live-route snapshot/manifest integration remains.

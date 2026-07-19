@@ -1,11 +1,10 @@
 # Economic Mycelium V1 Data and Reliability Definition
 
-Status: approved direction; V1.0 foundation implementation in progress.
+Status: approved direction; V1.0 complete.
 
 ## V1.0 Implementation Status
 
-The first backend-and-tests-only slice is implemented on
-`agent/v1-data-contract-snapshot`:
+V1.0 is complete on `agent/v1-data-contract-snapshot`:
 
 - strict `SourceDefinition`, `SourceRegistry`, `ObservationRecord`,
   `ValidationIssue`, `RawSnapshotRecord`, and `IngestionManifest` contracts
@@ -18,10 +17,17 @@ The first backend-and-tests-only slice is implemented on
 - deterministic event and causal-trace checksums
 - explicit missing, malformed, stale, duplicate, unknown-source,
   rule-version-mismatch, path-escape, and checksum-mismatch behavior
+- live FRED routing through source registration, immutable raw snapshots,
+  replay/validation, immutable checksummed manifests, and atomic
+  latest-known-good promotion
+- quarantine without promotion for malformed payloads, no persistence for
+  transport failures, and prior-pointer preservation when promotion fails
+- an unchanged successful browser response contract and no API-key exposure in
+  snapshots, manifests, responses, or the frontend
 
-The next V1.0 integration step is still open: route live FRED responses through
-the snapshot/manifest boundary and persist the successful ingestion manifest
-without changing the browser contract or exposing the API key.
+The next recommended slice is V1.1 source-pack design and review. Exact series,
+transformations, freshness policies, and provenance fields should be approved
+before source coverage or frontend scope expands.
 
 Economic Mycelium V1 is a trustworthy local macro-data pipeline feeding the
 existing deterministic causal engine. V1 is not a larger visualization, an

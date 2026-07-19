@@ -20,9 +20,13 @@ from .external_adapter import (
     SignalIngestionResult,
     normalize_signal,
 )
-from .fred_client import FredClientError, fetch_latest_observation, get_fred_api_key
+from .fred_client import FredClientError, get_fred_api_key
+from .fred_replay import FredReplayError, FredSnapshotValidationError
+from .live_ingestion import UnregisteredLiveSeriesError, ingest_live_fred
 from .sample_data import find_event, load_events, load_graph
 from .scenario import has_nonzero_manual_inputs, reset_scenario, run_scenario
+from .snapshot_store import SnapshotStoreError
+from .source_registry import SourceRegistryError
 
 
 app = FastAPI(
@@ -154,11 +158,10 @@ def post_signal_ingest(request: SignalIngestionRequest) -> SignalIngestionResult
 
 @app.post("/signal/fetch-live", response_model=SignalIngestionResult)
 def post_signal_fetch_live(request: LiveSignalFetchRequest) -> SignalIngestionResult:
-    """External Data Adapter Live V0: fetch a live reading for series_id from
-    FRED, normalize it, and run the existing scenario engine on the result.
-    This is the only route in the app that imports backend/fred_client.py.
-    Requires FRED_API_KEY to be set as an environment variable on this
-    backend process; the caller never supplies or sees the key."""
+    """V1 live FRED boundary: fetch a registered series, save the raw response,
+    validate and replay it through the existing deterministic engine, persist
+    the ingestion manifest, then atomically promote it as latest-known-good.
+    The response shape remains the V0 SignalIngestionResult contract."""
 
     if get_fred_api_key() is None:
         raise HTTPException(
@@ -171,12 +174,30 @@ def post_signal_fetch_live(request: LiveSignalFetchRequest) -> SignalIngestionRe
         )
 
     try:
-        signal = fetch_latest_observation(request.series_id)
+        ingestion = ingest_live_fred(request.series_id)
+    except UnregisteredLiveSeriesError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     except FredClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
+    except FredSnapshotValidationError as exc:
+        issue_codes = ", ".join(issue.code for issue in exc.issues)
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"FRED response for series '{request.series_id}' failed "
+                f"validation ({issue_codes}); latest-known-good was not updated."
+            ),
+        ) from None
+    except (FredReplayError, SnapshotStoreError, SourceRegistryError, OSError):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Local ingestion persistence failed; latest-known-good was "
+                "not updated."
+            ),
+        ) from None
 
-    normalization = normalize_signal(signal)
-    graph = load_graph()
-    scenario = run_scenario(graph, normalization.event)
-
-    return SignalIngestionResult(normalization=normalization, scenario=scenario)
+    return SignalIngestionResult(
+        normalization=ingestion.replay.normalization,
+        scenario=ingestion.replay.scenario,
+    )

@@ -184,6 +184,8 @@ class IngestionManifest(BaseModel):
     raw_snapshot_checksum: str
     raw_snapshot_path: str
     observation_ids: list[str]
+    event_checksum: str
+    causal_trace_checksum: str
     validation_status: Literal["valid", "warning", "error"]
     validation_issues: list[ValidationIssue] = Field(default_factory=list)
 
@@ -199,11 +201,15 @@ class IngestionManifest(BaseModel):
             raise ValueError("identifier contains unsupported characters")
         return value
 
-    @field_validator("raw_snapshot_checksum")
+    @field_validator(
+        "raw_snapshot_checksum",
+        "event_checksum",
+        "causal_trace_checksum",
+    )
     @classmethod
     def validate_checksum(cls, value: str) -> str:
         if not SHA256_PATTERN.fullmatch(value):
-            raise ValueError("raw_snapshot_checksum must be lowercase SHA-256 hex")
+            raise ValueError("checksum must be lowercase SHA-256 hex")
         return value
 
     @field_validator("retrieved_at")
@@ -229,3 +235,33 @@ class IngestionManifest(BaseModel):
             )
         return self
 
+
+class LatestGoodRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str
+    manifest_path: str
+    manifest_checksum: str
+    raw_snapshot_checksum: str
+    promoted_at: datetime
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_identifier(cls, value: str) -> str:
+        if not SAFE_ID_PATTERN.fullmatch(value):
+            raise ValueError("identifier contains unsupported characters")
+        return value
+
+    @field_validator("manifest_checksum", "raw_snapshot_checksum")
+    @classmethod
+    def validate_checksum(cls, value: str) -> str:
+        if not SHA256_PATTERN.fullmatch(value):
+            raise ValueError("checksum must be lowercase SHA-256 hex")
+        return value
+
+    @field_validator("promoted_at")
+    @classmethod
+    def validate_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("promoted_at must be timezone-aware")
+        return value

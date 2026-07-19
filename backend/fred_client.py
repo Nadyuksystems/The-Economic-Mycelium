@@ -38,6 +38,56 @@ def fetch_latest_observation(
     missing API key, an HTTP error, a timeout, or an unusable response —
     never a raw httpx exception."""
 
+    payload = fetch_observation_payload(series_id, client=client)
+    observations = payload.get("observations")
+    if not isinstance(observations, list):
+        raise FredClientError(
+            f"FRED response for series '{series_id}' was not in the expected shape."
+        )
+
+    usable = [
+        obs
+        for obs in observations
+        if isinstance(obs, dict)
+        and obs.get("value") not in (None, _MISSING_VALUE)
+        and obs.get("date")
+    ]
+
+    if len(usable) < 2:
+        raise FredClientError(
+            f"FRED did not return two usable observations for series '{series_id}'."
+        )
+
+    try:
+        latest, previous = usable[0], usable[1]
+        latest_value = float(latest["value"])
+        previous_value = float(previous["value"])
+    except (KeyError, ValueError):
+        raise FredClientError(
+            f"FRED observation values for series '{series_id}' were not numeric."
+        ) from None
+
+    return ExternalSignal(
+        source="FRED",
+        series_id=series_id,
+        value_change=latest_value - previous_value,
+        unit="fred_native_units",
+        as_of_date=latest["date"],
+    )
+
+
+def fetch_observation_payload(
+    series_id: str,
+    *,
+    client: httpx.Client | None = None,
+) -> dict:
+    """Fetch and return the provider-shaped JSON object for a FRED series.
+
+    This is the V1 snapshot boundary: it verifies transport, HTTP status, and
+    JSON-object decoding, but intentionally leaves observation validation to
+    `fred_replay.py` after the raw response has been checksummed and saved.
+    """
+
     api_key = get_fred_api_key()
     if not api_key:
         raise FredClientError(
@@ -73,38 +123,12 @@ def fetch_latest_observation(
 
     try:
         payload = response.json()
-        observations = payload["observations"]
-    except (ValueError, KeyError, TypeError):
+    except ValueError:
         raise FredClientError(
-            f"FRED response for series '{series_id}' was not in the expected shape."
+            f"FRED response for series '{series_id}' was not valid JSON."
         ) from None
-
-    usable = [
-        obs
-        for obs in observations
-        if isinstance(obs, dict)
-        and obs.get("value") not in (None, _MISSING_VALUE)
-        and obs.get("date")
-    ]
-
-    if len(usable) < 2:
+    if not isinstance(payload, dict):
         raise FredClientError(
-            f"FRED did not return two usable observations for series '{series_id}'."
+            f"FRED response for series '{series_id}' was not a JSON object."
         )
-
-    try:
-        latest, previous = usable[0], usable[1]
-        latest_value = float(latest["value"])
-        previous_value = float(previous["value"])
-    except (KeyError, ValueError):
-        raise FredClientError(
-            f"FRED observation values for series '{series_id}' were not numeric."
-        ) from None
-
-    return ExternalSignal(
-        source="FRED",
-        series_id=series_id,
-        value_change=latest_value - previous_value,
-        unit="fred_native_units",
-        as_of_date=latest["date"],
-    )
+    return payload

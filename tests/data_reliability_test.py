@@ -1,16 +1,23 @@
 import json
+import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
+
+import httpx
 
 from backend.data_contracts import RawSnapshotRecord
+from backend.fred_client import FRED_API_KEY_ENV_VAR, FredClientError
 from backend.fred_replay import (
     FredReplayError,
     FredSnapshotValidationError,
     UnknownSourceError,
     replay_fred_snapshot,
 )
+from backend.ingestion_store import IngestionStore
+from backend.live_ingestion import UnregisteredLiveSeriesError, ingest_live_fred
 from backend.sample_data import load_graph
 from backend.snapshot_store import (
     SnapshotIntegrityError,
@@ -29,6 +36,13 @@ def _fixture_payload(series_id: str) -> dict:
     return json.loads(
         (FRED_FIXTURE_ROOT / f"{series_id}.json").read_text(encoding="utf-8")
     )
+
+
+def _mock_fred_client(payload: dict, status_code: int = 200) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, json=payload)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
 
 
 class DataReliabilityTests(unittest.TestCase):
@@ -336,6 +350,160 @@ class DataReliabilityTests(unittest.TestCase):
             )
 
         self.assertIn("does not match implemented rule", str(ctx.exception))
+
+    def test_live_ingestion_persists_manifest_and_promotes_latest_good(self):
+        data_root = Path(self.temp_dir.name) / "live-data"
+        secret = "secret-key-must-not-be-persisted"
+
+        with patch.dict(os.environ, {FRED_API_KEY_ENV_VAR: secret}):
+            result = ingest_live_fred(
+                "FEDFUNDS",
+                client=_mock_fred_client(_fixture_payload("FEDFUNDS")),
+                data_root=data_root,
+                retrieved_at=RETRIEVED_AT,
+                registry=self.registry,
+                graph=self.graph,
+            )
+
+        manifest_store = IngestionStore(data_root / "manifests")
+        latest = manifest_store.load_latest("fred-fedfunds")
+        self.assertIsNotNone(latest)
+        self.assertEqual(latest, result.latest_good)
+        manifest = manifest_store.load_manifest(latest)
+        self.assertEqual(manifest, result.replay.manifest)
+        self.assertEqual(
+            manifest.event_checksum,
+            result.replay.event_checksum,
+        )
+        self.assertEqual(
+            manifest.causal_trace_checksum,
+            result.replay.causal_trace_checksum,
+        )
+        raw_path = data_root / "raw" / manifest.raw_snapshot_path
+        self.assertTrue(raw_path.is_file())
+
+        persisted_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in data_root.rglob("*.json")
+        )
+        self.assertNotIn(secret, persisted_text)
+        self.assertNotIn("api_key", persisted_text)
+
+    def test_malformed_live_payload_is_quarantined_without_replacing_latest_good(self):
+        data_root = Path(self.temp_dir.name) / "live-data"
+        with patch.dict(os.environ, {FRED_API_KEY_ENV_VAR: "test-key"}):
+            first = ingest_live_fred(
+                "FEDFUNDS",
+                client=_mock_fred_client(_fixture_payload("FEDFUNDS")),
+                data_root=data_root,
+                retrieved_at=RETRIEVED_AT,
+                registry=self.registry,
+                graph=self.graph,
+            )
+
+        latest_path = (
+            data_root
+            / "manifests"
+            / "latest-good"
+            / "fred-fedfunds.json"
+        )
+        pointer_before = latest_path.read_bytes()
+
+        with patch.dict(os.environ, {FRED_API_KEY_ENV_VAR: "test-key"}):
+            with self.assertRaises(FredSnapshotValidationError):
+                ingest_live_fred(
+                    "FEDFUNDS",
+                    client=_mock_fred_client({"unexpected": []}),
+                    data_root=data_root,
+                    retrieved_at=RETRIEVED_AT + timedelta(minutes=1),
+                    registry=self.registry,
+                    graph=self.graph,
+                )
+
+        self.assertEqual(latest_path.read_bytes(), pointer_before)
+        latest = IngestionStore(data_root / "manifests").load_latest(
+            "fred-fedfunds"
+        )
+        self.assertEqual(latest, first.latest_good)
+        self.assertEqual(len(list((data_root / "raw").rglob("*.json"))), 2)
+        self.assertEqual(
+            len(list((data_root / "manifests" / "ingestion").rglob("*.json"))),
+            1,
+        )
+
+    def test_failed_live_fetch_writes_no_snapshot_or_latest_good_pointer(self):
+        data_root = Path(self.temp_dir.name) / "live-data"
+        with patch.dict(os.environ, {FRED_API_KEY_ENV_VAR: "test-key"}):
+            with self.assertRaises(FredClientError):
+                ingest_live_fred(
+                    "FEDFUNDS",
+                    client=_mock_fred_client({}, status_code=502),
+                    data_root=data_root,
+                    retrieved_at=RETRIEVED_AT,
+                    registry=self.registry,
+                    graph=self.graph,
+                )
+
+        self.assertFalse((data_root / "raw").exists())
+        self.assertFalse((data_root / "manifests").exists())
+
+    def test_failed_latest_good_promotion_preserves_previous_pointer(self):
+        data_root = Path(self.temp_dir.name) / "live-data"
+        with patch.dict(os.environ, {FRED_API_KEY_ENV_VAR: "test-key"}):
+            first = ingest_live_fred(
+                "FEDFUNDS",
+                client=_mock_fred_client(_fixture_payload("FEDFUNDS")),
+                data_root=data_root,
+                retrieved_at=RETRIEVED_AT,
+                registry=self.registry,
+                graph=self.graph,
+            )
+
+        latest_path = (
+            data_root
+            / "manifests"
+            / "latest-good"
+            / "fred-fedfunds.json"
+        )
+        pointer_before = latest_path.read_bytes()
+        changed_payload = _fixture_payload("FEDFUNDS")
+        changed_payload["observations"][0]["value"] = "5.75"
+
+        with patch.dict(os.environ, {FRED_API_KEY_ENV_VAR: "test-key"}):
+            with patch(
+                "backend.ingestion_store.IngestionStore._replace_atomic",
+                side_effect=OSError("simulated promotion failure"),
+            ):
+                with self.assertRaises(OSError):
+                    ingest_live_fred(
+                        "FEDFUNDS",
+                        client=_mock_fred_client(changed_payload),
+                        data_root=data_root,
+                        retrieved_at=RETRIEVED_AT + timedelta(minutes=1),
+                        registry=self.registry,
+                        graph=self.graph,
+                    )
+
+        self.assertEqual(latest_path.read_bytes(), pointer_before)
+        latest = IngestionStore(data_root / "manifests").load_latest(
+            "fred-fedfunds"
+        )
+        self.assertEqual(latest, first.latest_good)
+
+    def test_unregistered_live_series_is_rejected_before_network_call(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.fail("Unregistered series must be rejected before any request.")
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        with self.assertRaises(UnregisteredLiveSeriesError):
+            ingest_live_fred(
+                "UNKNOWN_SERIES",
+                client=client,
+                data_root=Path(self.temp_dir.name) / "live-data",
+                retrieved_at=RETRIEVED_AT,
+                registry=self.registry,
+                graph=self.graph,
+            )
 
 
 if __name__ == "__main__":

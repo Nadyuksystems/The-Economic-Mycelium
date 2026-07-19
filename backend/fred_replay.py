@@ -331,6 +331,8 @@ def replay_fred_snapshot(
         raw_snapshot_checksum=raw_record.checksum,
         raw_snapshot_path=raw_record.relative_path,
         observation_ids=[observation.observation_id for observation in observations],
+        event_checksum=event_checksum,
+        causal_trace_checksum=causal_trace_checksum,
         validation_status=status,
         validation_issues=issues,
     )
