@@ -15,12 +15,14 @@ UNMAPPED_SIGNAL_NOTICE = "No supported external signal mapping detected for this
 SIGNAL_RULES: tuple[dict, ...] = (
     {
         "series_id": "FEDFUNDS",
+        "rule_id": "external-signal-fedfunds-v0",
         "node_id": "rates",
         "scale_divisor": 2.0,
         "description": "federal funds policy-rate change",
     },
     {
         "series_id": "DCOILWTICO",
+        "rule_id": "external-signal-dcoilwtico-v0",
         "node_id": "energy",
         "scale_divisor": 50.0,
         "description": "WTI crude oil spot price change",
@@ -28,6 +30,13 @@ SIGNAL_RULES: tuple[dict, ...] = (
 )
 
 _RULE_BY_SERIES_ID = {rule["series_id"]: rule for rule in SIGNAL_RULES}
+
+
+def get_signal_rule(series_id: str) -> dict | None:
+    """Return a copy of the versioned deterministic mapping rule, if any."""
+
+    rule = _RULE_BY_SERIES_ID.get(series_id)
+    return dict(rule) if rule is not None else None
 
 
 class ExternalSignal(BaseModel):

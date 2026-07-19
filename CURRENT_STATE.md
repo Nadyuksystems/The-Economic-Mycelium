@@ -4,7 +4,11 @@ Last updated: 2026-07-18 America/Phoenix
 
 ## Handoff Status
 
-Status: COMPLETE
+Status: OPEN
+
+Session 24 (V1.0 Data Contract and Snapshot Foundation) is open on `agent/v1-data-contract-snapshot`. The first backend-and-tests-only slice is implemented: strict source/registry/observation/validation/raw-snapshot/ingestion-manifest contracts; a versioned two-series FRED registry; canonical JSON plus SHA-256 checksums; atomic immutable snapshot writes with path containment; saved raw FRED fixtures; canonical observation parsing with distinct observation/retrieval/vintage dates; version-matched deterministic normalization; offline replay through the unchanged scenario engine; and stable event/causal-trace checksums. Failure behavior is explicit for missing, malformed, stale, duplicate, future-dated, unregistered, rule-version-mismatched, path-escaping, and tampered inputs. Full verification is green (65 JS + 75 backend tests; compile/syntax/diff checks clean), and the test-suite outbound-network guard remains active.
+
+The V1.0 integration latch remains OPEN: route the existing live FRED response through this snapshot/replay boundary, persist its successful ingestion manifest under the ignored local data tree, and prove that a failed or malformed fetch cannot replace the last-known-good snapshot. Do not add BLS, BEA, a database, or frontend work before that boundary is closed.
 
 Session 23 (V1 Data and Reliability Definition) is complete. `docs/architecture/v1-data-reliability-definition.md` defines V1 as a trustworthy local macro-data pipeline over the existing deterministic engine: versioned source registry, immutable raw snapshots, canonical observations with distinct observation/publication/retrieval/vintage times, explicit transformation rules, validation/quarantine behavior, last-known-good semantics, revision preservation, reproducible run manifests, phased FRED/BLS/BEA/SEC source expansion, reliability exit gates, and an exact backend-and-tests-only V1.0 first session. No runtime data contract, route, adapter, engine, or frontend behavior changed in Session 23.
 

@@ -1,0 +1,39 @@
+{
+  "registry_version": "v1",
+  "sources": [
+    {
+      "source_id": "fred-fedfunds",
+      "provider": "FRED",
+      "series_id": "FEDFUNDS",
+      "title": "Federal Funds Effective Rate",
+      "description": "Monthly effective federal funds rate used by the existing deterministic rates normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "monthly",
+      "expected_release_cadence": "monthly",
+      "freshness_policy": {
+        "max_age_days": 45
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-fedfunds-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "fred-dcoilwtico",
+      "provider": "FRED",
+      "series_id": "DCOILWTICO",
+      "title": "Crude Oil Prices: West Texas Intermediate",
+      "description": "Daily WTI spot price used by the existing deterministic energy normalization rule.",
+      "native_unit": "usd_per_bbl",
+      "native_frequency": "daily",
+      "expected_release_cadence": "business_daily",
+      "freshness_policy": {
+        "max_age_days": 7
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-dcoilwtico-v0",
+      "enabled": true
+    }
+  ]
+}

@@ -2,6 +2,46 @@
 
 ## 2026-07-18 America/Phoenix
 
+### Session 24 V1.0 Data Contract and Snapshot Foundation
+
+Status: open -- foundation slice complete; live-route snapshot/manifest integration remains.
+
+Implemented:
+
+- Added strict Pydantic contracts in `backend/data_contracts.py`: `ValidationIssue`, `FreshnessPolicy`, `SourceDefinition`, `SourceRegistry`, `ObservationRecord`, `RawSnapshotRecord`, and `IngestionManifest`.
+- Added `data/registry/sources.v1.json`, containing only the two already-supported reviewed FRED series (`FEDFUNDS` and `DCOILWTICO`) with units, frequencies, freshness policies, adapter versions, revision policies, and normalization-rule ids.
+- Added `backend/source_registry.py` with validated registry loading and explicit enabled-source lookup.
+- Added `backend/snapshot_store.py`: canonical sorted JSON, SHA-256 checksums, source-id/path containment, atomic temp-write + `os.replace`, immutable/idempotent same-content behavior, checksum verification on read, and corrupt/non-JSON rejection.
+- Added saved provider-shaped FRED fixtures under `backend/fixtures/fred_raw/`, including observation dates and real-time/vintage dates.
+- Added `backend/fred_replay.py`: canonical observations, per-series freshness warnings, error quarantine, version-matched transformation rules, offline `ExternalSignal` generation, reuse of the existing deterministic normalizer/engine, ingestion manifests, and stable event/causal-trace checksums.
+- Added stable `rule_id` values to the existing backend `SIGNAL_RULES` and a read-only rule lookup; no shock mapping, divisor, node target, route, or frontend parity behavior changed.
+- Added ignored local runtime trees for `data/raw/`, `data/normalized/`, and `data/manifests/`; the versioned source registry remains tracked.
+
+Failure behavior proved:
+
+- Missing values, malformed payloads, duplicate dates, future/invalid chronology, and insufficient valid observations cannot enter normalization.
+- Stale data remains labeled with a warning and its true observation date.
+- Unregistered sources and registry/implementation rule-version mismatches are blocked.
+- Path escape and checksum mismatch are blocked.
+- A failed invalid write leaves the prior known-good snapshot byte-for-byte unchanged.
+- Replaying the same saved snapshot produces identical signal, event checksum, causal-trace checksum, and ingestion manifest without network access.
+
+Verification:
+
+- `npm.cmd test`: 65 JavaScript tests and 75 backend tests passed (15 new data-reliability tests).
+- `python -m compileall -q backend`, `node --check src/app.js`, and `git diff --check` passed.
+- Secret audit confirmed `FRED_API_KEY` remains read only in `backend/fred_client.py`; no new environment/secret read was introduced.
+- The existing test-suite non-loopback network guard remained active.
+
+Still open:
+
+- Route the existing live FRED response through the snapshot/replay boundary.
+- Persist the successful ingestion manifest under the ignored local data tree.
+- Prove failed/malformed live fetches cannot replace the last-known-good snapshot.
+- Do not add BLS, BEA, a database, or frontend work before this V1.0 integration latch closes.
+
+## 2026-07-18 America/Phoenix
+
 ### Session 23 V1 Data and Reliability Definition
 
 Status: complete; architecture/documentation only.
