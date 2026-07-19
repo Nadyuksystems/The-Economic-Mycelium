@@ -134,7 +134,7 @@ button:disabled {
 
 .cockpit-center {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto minmax(160px, 34vh);
+  grid-template-rows: auto minmax(0, 1fr) auto minmax(160px, 30vh);
   gap: var(--space-3);
   min-height: 0;
 }
@@ -153,7 +153,7 @@ button:disabled {
    the map's own min-height go to 0 here lets the flexible row actually
    shrink to the space the shell has; .graph-canvas's own
    `overflow: hidden` still clips any internal content that doesn't fit. */
-@media (min-width: 901px) {
+@media (min-width: 900.01px) {
   .cockpit-map.graph-canvas {
     min-height: 0;
   }
@@ -1006,6 +1006,29 @@ button:disabled {
 .node-button:focus-visible {
   outline: 3px solid #ffffff;
   outline-offset: 3px;
+}
+
+/* Laptop-height cockpit polish: fixed-size map cards that work in the
+   original 480px canvas collide when the pinned cockpit gives the map only
+   ~270-330px of height. Keep the same graph geometry and interaction model,
+   but compact the cards at common laptop heights so labels remain distinct
+   and the map—not the lower workspace—stays visually dominant. Keep this
+   after the base node-card rules so the viewport override wins in cascade. */
+@media (min-width: 900.01px) and (max-height: 850px) {
+  .node-button {
+    width: clamp(96px, 8.5vw, 112px);
+    min-height: 40px;
+    gap: 5px;
+    padding: 6px 8px;
+  }
+
+  .node-button span {
+    font-size: 0.72rem;
+  }
+
+  .node-button strong {
+    font-size: 0.95rem;
+  }
 }
 
 .event-feed {
