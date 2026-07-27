@@ -34,6 +34,176 @@
       "adapter_id": "fred-observations-v1",
       "normalization_rule_id": "external-signal-dcoilwtico-v0",
       "enabled": true
+    },
+    {
+      "source_id": "fred-mortgage30us",
+      "provider": "FRED",
+      "series_id": "MORTGAGE30US",
+      "title": "30-Year Fixed Rate Mortgage Average",
+      "description": "Weekly 30-year fixed rate mortgage average used by the housing normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "weekly",
+      "expected_release_cadence": "weekly",
+      "freshness_policy": {
+        "max_age_days": 14
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-mortgage30us-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "fred-t10y2y",
+      "provider": "FRED",
+      "series_id": "T10Y2Y",
+      "title": "10-Year Treasury Constant Maturity Minus 2-Year Treasury Constant Maturity",
+      "description": "Daily 10Y-2Y yield curve spread used by the credit normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "daily",
+      "expected_release_cadence": "business_daily",
+      "freshness_policy": {
+        "max_age_days": 7
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-t10y2y-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "fred-cpiaucls",
+      "provider": "FRED",
+      "series_id": "CPIAUCSL",
+      "title": "Consumer Price Index for All Urban Consumers: All Items",
+      "description": "Monthly Consumer Price Index used by the inflation normalization rule.",
+      "native_unit": "index_points",
+      "native_frequency": "monthly",
+      "expected_release_cadence": "monthly",
+      "freshness_policy": {
+        "max_age_days": 45
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-cpiaucls-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "fred-unrate",
+      "provider": "FRED",
+      "series_id": "UNRATE",
+      "title": "Unemployment Rate",
+      "description": "Monthly civilian unemployment rate used by the labor normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "monthly",
+      "expected_release_cadence": "monthly",
+      "freshness_policy": {
+        "max_age_days": 45
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-unrate-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "fred-bamlh0a0hym2",
+      "provider": "FRED",
+      "series_id": "BAMLH0A0HYM2",
+      "title": "ICE BofA US High Yield Index Option-Adjusted Spread",
+      "description": "Daily high yield credit spread used by the market sentiment normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "daily",
+      "expected_release_cadence": "business_daily",
+      "freshness_policy": {
+        "max_age_days": 7
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "fred-observations-v1",
+      "normalization_rule_id": "external-signal-bamlh0a0hym2-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "bea-gdp",
+      "provider": "BEA",
+      "series_id": "GDP",
+      "title": "Real Gross Domestic Product",
+      "description": "Quarterly Real GDP change used by the consumer demand normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "quarterly",
+      "expected_release_cadence": "quarterly",
+      "freshness_policy": {
+        "max_age_days": 100
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "bea-observations-v1",
+      "normalization_rule_id": "external-signal-bea-gdp-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "bea-pce",
+      "provider": "BEA",
+      "series_id": "PCE",
+      "title": "Personal Consumption Expenditures Price Index",
+      "description": "Monthly Personal Consumption Expenditures Price Index used by the inflation normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "monthly",
+      "expected_release_cadence": "monthly",
+      "freshness_policy": {
+        "max_age_days": 45
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "bea-observations-v1",
+      "normalization_rule_id": "external-signal-bea-pce-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "bls-ppiaco",
+      "provider": "BLS",
+      "series_id": "PPIACO",
+      "title": "Producer Price Index by Commodity: All Commodities",
+      "description": "Monthly Producer Price Index used by the commodities input-cost normalization rule.",
+      "native_unit": "index_points",
+      "native_frequency": "monthly",
+      "expected_release_cadence": "monthly",
+      "freshness_policy": {
+        "max_age_days": 45
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "bls-observations-v1",
+      "normalization_rule_id": "external-signal-bls-ppiaco-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "bls-eci",
+      "provider": "BLS",
+      "series_id": "ECI",
+      "title": "Employment Cost Index: Total Compensation",
+      "description": "Quarterly Employment Cost Index used by the labor cost normalization rule.",
+      "native_unit": "pct_points",
+      "native_frequency": "quarterly",
+      "expected_release_cadence": "quarterly",
+      "freshness_policy": {
+        "max_age_days": 100
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "bls-observations-v1",
+      "normalization_rule_id": "external-signal-bls-eci-v0",
+      "enabled": true
+    },
+    {
+      "source_id": "bls-ces",
+      "provider": "BLS",
+      "series_id": "CES0000000001",
+      "title": "Total Nonfarm Payroll Employment",
+      "description": "Monthly payroll employment change used by the labor market tightness normalization rule.",
+      "native_unit": "thousands",
+      "native_frequency": "monthly",
+      "expected_release_cadence": "monthly",
+      "freshness_policy": {
+        "max_age_days": 45
+      },
+      "revision_policy": "preserve_vintages",
+      "adapter_id": "bls-observations-v1",
+      "normalization_rule_id": "external-signal-bls-ces-v0",
+      "enabled": true
     }
   ]
 }

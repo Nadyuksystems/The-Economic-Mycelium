@@ -1,5 +1,71 @@
 # Worklog
 
+## 2026-07-27 America/Phoenix
+
+### Session 29 V1.4 Historical Scenario Calibration Pack
+
+Status: complete.
+
+Implemented:
+- Added architectural spec `docs/architecture/v1.4-historical-scenario-calibration-pack.md`.
+- Expanded `backend/historical_scenarios.py` `HISTORICAL_SCENARIOS` to all 5 documented historical crisis benchmarks (`2008-housing-crisis-v0`, `1973-oil-shock-v0`, `2000-dotcom-bubble-v0`, `2020-liquidity-crunch-v0`, `1980-inflation-shock-v0`).
+- Updated `tests/historical_calibration_test.py` to run engine outputs for all 5 crises through `calibrate(scenario_view, expected)`, asserting `match` verdicts across nodes, clusters, and causal pathways.
+
+Verification:
+- `npm.cmd test`: 65 JavaScript tests and 104 backend tests passed cleanly (169 total tests green, 0 failures).
+- `python -m compileall -q backend` passed.
+- Updated `docs/product-roadmap-tiers.md` (marked V1.4 `[x]`, concluding the Uncommon Tier), `CURRENT_STATE.md`, and `WORKLOG.md`.
+
+### Session 28 V1.3 Automated Source Freshness Monitor
+
+Status: complete.
+
+Implemented:
+- Added architectural spec `docs/architecture/v1.3-source-freshness-monitor.md` defining freshness evaluation logic (`FRESH`, `STALE_WARNING`, `EXPIRED_CRITICAL`, `UNOBSERVED`).
+- Created `backend/freshness_monitor.py` containing `SeriesFreshnessInfo`, `RegistryFreshnessReport`, and `evaluate_registry_freshness`.
+- Exposed `GET /data/freshness` route in `backend/main.py`.
+- Updated `src/app.js` with local mirrors for all 12 series in `SIGNAL_RULES` and `LOCAL_EXTERNAL_SIGNALS`, added the Freshness SLA monitor sub-tab under Ingest Workspace (`renderFreshnessTable`), and added a freshness status chip (`#freshness-status-chip`) in the persistent command rail.
+- Added unit tests in `tests/freshness_monitor_test.py` and updated `tests/externalSignal.test.ts`.
+
+Verification:
+- `npm.cmd test`: 65 JavaScript tests and 101 backend tests passed cleanly (166 total tests green, 0 failures).
+- `python -m compileall -q backend` passed.
+- Updated `docs/product-roadmap-tiers.md` (marked V1.3 `[x]`), `CURRENT_STATE.md`, and `WORKLOG.md`.
+
+### Session 27 V1.2 BLS & BEA Data Adapter Expansion
+
+Status: complete.
+
+Implemented:
+- Added architectural spec `docs/architecture/v1.2-bls-bea-adapter-expansion.md` defining BLS & BEA data contracts and governance rules.
+- Expanded `data/registry/sources.v1.json` to 12 registered macro series, adding BEA (`GDP`, `PCE`) and BLS (`PPIACO`, `ECI`, `CES0000000001`).
+- Updated `backend/data_contracts.py` `SourceDefinition.provider` type to `Literal["FRED", "BEA", "BLS"]`.
+- Created transport modules `backend/bls_client.py` and `backend/bea_client.py` with error redaction and API key isolation (`BLS_API_KEY`, `BEA_API_KEY`).
+- Added `SIGNAL_RULES` in `backend/external_adapter.py` for all 5 new series, mapping to `consumer`, `inflation`, `commodities`, and `labor` nodes.
+- Added raw JSON fixtures under `backend/fixtures/bea_raw/` and `backend/fixtures/bls_raw/`, and updated `backend/fixtures/sample_external_signals.json`.
+- Added unit tests in `tests/bls_client_test.py` and `tests/bea_client_test.py`, and expanded `tests/external_adapter_test.py` and `tests/data_reliability_test.py`.
+
+Verification:
+- `npm.cmd test`: 65 JavaScript tests and 97 backend tests passed cleanly (0 failures).
+- `python -m compileall -q backend` passed.
+- Updated `docs/product-roadmap-tiers.md` (marked V1.2 `[x]`), `CURRENT_STATE.md`, and `WORKLOG.md`.
+
+### Session 26 V1.1 Reviewed Macro Series Pack Expansion
+
+Status: complete.
+
+Implemented:
+- Added architectural spec `docs/architecture/v1.1-macro-series-pack.md` specifying the 7 reviewed FRED macro series pack.
+- Expanded `data/registry/sources.v1.json` from 2 to 7 registered series: `FEDFUNDS`, `DCOILWTICO`, `MORTGAGE30US`, `T10Y2Y`, `CPIAUCSL`, `UNRATE`, and `BAMLH0A0HYM2`.
+- Updated `backend/external_adapter.py` `SIGNAL_RULES` with deterministic scale divisors and node targets for all 5 new series (`housing`, `credit`, `inflation`, `labor`, `market_sentiment`).
+- Added static external signal fixture entries in `backend/fixtures/sample_external_signals.json` and saved raw FRED response fixtures under `backend/fixtures/fred_raw/`.
+- Updated `tests/external_adapter_test.py` and `tests/data_reliability_test.py` to assert correct normalization, provenance, fixture loading, and source registry listing across all 7 series.
+
+Verification:
+- `npm.cmd test`: 65 JavaScript tests and 88 backend tests passed cleanly (0 failures).
+- `python -m compileall -q backend` passed.
+- Handoff files `CURRENT_STATE.md` and `WORKLOG.md` updated.
+
 ## 2026-07-18 America/Phoenix
 
 ### Session 25 V1.0 Live Snapshot and Manifest Integration

@@ -1,0 +1,18 @@
+{
+  "realtime_start": "2026-06-10",
+  "realtime_end": "2026-06-10",
+  "observations": [
+    {
+      "realtime_start": "2026-06-10",
+      "realtime_end": "2026-06-10",
+      "date": "2026-06-05",
+      "value": "4.20"
+    },
+    {
+      "realtime_start": "2026-06-10",
+      "realtime_end": "2026-06-10",
+      "date": "2026-05-05",
+      "value": "3.70"
+    }
+  ]
+}

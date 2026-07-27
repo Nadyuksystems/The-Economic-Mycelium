@@ -29,7 +29,7 @@ class SourceDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_id: str
-    provider: Literal["FRED"]
+    provider: Literal["FRED", "BEA", "BLS"]
     series_id: str
     title: str
     description: str

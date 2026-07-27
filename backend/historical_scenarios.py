@@ -167,6 +167,138 @@ HISTORICAL_SCENARIOS: list[HistoricalScenario] = [
             ),
         ),
     ),
+    HistoricalScenario(
+        event=EconomicEvent(
+            id="2000-dotcom-bubble-v0",
+            label="2000 Dot-Com Bubble Collapse",
+            origin="market_sentiment",
+            summary=(
+                "A local sample shock representing the 2000 equity technology "
+                "bubble burst: direct pressure on Market Sentiment and Credit."
+            ),
+            description=(
+                "This is a stylized historical-calibration shock, not a "
+                "backtest of 2000 equity prices or outcomes. It is not calibrated "
+                "to live data and does not imply market-action guidance."
+            ),
+            shocks=[
+                EventShock(
+                    nodeId="market_sentiment",
+                    shock=0.75,
+                    delay=0,
+                    duration=2,
+                    note="Equity valuations and tech sentiment collapse directly.",
+                ),
+            ],
+            confidence=0.70,
+            source_provenance=[HISTORICAL_PROVENANCE],
+        ),
+        expected=HistoricalExpectation(
+            expected_stressed_nodes=["market_sentiment", "credit"],
+            expected_clusters=["risk_appetite"],
+            expected_causal_pathway=["market_sentiment", "credit"],
+            notes=(
+                "Documented expectation: a 2000-style tech equity valuation collapse "
+                "stresses Market Sentiment and Credit, elevating the "
+                "Risk Appetite and Credit Cycle clusters."
+            ),
+        ),
+    ),
+    HistoricalScenario(
+        event=EconomicEvent(
+            id="2020-liquidity-crunch-v0",
+            label="2020 Dash-for-Cash Liquidity Crunch",
+            origin="liquidity",
+            summary=(
+                "A local sample shock representing March 2020: direct pressure "
+                "on Liquidity, Credit, and Regional Banks."
+            ),
+            description=(
+                "This is a stylized historical-calibration shock, not a "
+                "backtest of 2020 asset prices or outcomes. It is not calibrated "
+                "to live data and does not imply market-action guidance."
+            ),
+            shocks=[
+                EventShock(
+                    nodeId="liquidity",
+                    shock=0.75,
+                    delay=0,
+                    duration=2,
+                    note="Dash for cash restricts short-term funding liquidity.",
+                ),
+                EventShock(
+                    nodeId="credit",
+                    shock=0.65,
+                    delay=0,
+                    duration=2,
+                    note="Corporate credit spreads widen rapidly.",
+                ),
+                EventShock(
+                    nodeId="regional_banks",
+                    shock=0.50,
+                    delay=0,
+                    duration=2,
+                    note="Intermediaries face funding strain.",
+                ),
+            ],
+            confidence=0.75,
+            source_provenance=[HISTORICAL_PROVENANCE],
+        ),
+        expected=HistoricalExpectation(
+            expected_stressed_nodes=["liquidity", "credit", "regional_banks"],
+            expected_clusters=["monetary", "credit_cycle", "credit_intermediaries"],
+            expected_causal_pathway=["liquidity", "credit", "regional_banks"],
+            notes=(
+                "Documented expectation: a March 2020-style dash-for-cash shock "
+                "stresses Liquidity, Credit, and Regional Banks, elevating the "
+                "Monetary, Credit Cycle, and Credit Intermediaries clusters."
+            ),
+        ),
+    ),
+    HistoricalScenario(
+        event=EconomicEvent(
+            id="1980-inflation-shock-v0",
+            label="1980 Volcker Inflation Shock",
+            origin="rates",
+            summary=(
+                "A local sample shock representing the 1980 Volcker rate tightening: "
+                "direct pressure on Rates and Inflation."
+            ),
+            description=(
+                "This is a stylized historical-calibration shock, not a "
+                "backtest of 1980 interest rates or outcomes. It is not calibrated "
+                "to live data and does not imply market-action guidance."
+            ),
+            shocks=[
+                EventShock(
+                    nodeId="rates",
+                    shock=0.90,
+                    delay=0,
+                    duration=2,
+                    note="Policy rate raised sharply to curb persistent inflation.",
+                ),
+                EventShock(
+                    nodeId="inflation",
+                    shock=0.60,
+                    delay=0,
+                    duration=2,
+                    note="High underlying inflation background.",
+                ),
+            ],
+            confidence=0.80,
+            source_provenance=[HISTORICAL_PROVENANCE],
+        ),
+        expected=HistoricalExpectation(
+            expected_stressed_nodes=["rates", "inflation", "housing"],
+            expected_clusters=["monetary", "price_level", "rate_sensitive"],
+            expected_causal_pathway=["rates", "housing"],
+            notes=(
+                "Documented expectation: a 1980-style Volcker tightening shock "
+                "stresses Rates and Inflation directly, routing downstream into "
+                "Housing, elevating Monetary, Price Level, and Rate Sensitive clusters."
+            ),
+        ),
+    ),
 ]
 
 

@@ -1,0 +1,16 @@
+{
+  "BEAAPI": {
+    "Results": {
+      "Data": [
+        {
+          "TimePeriod": "2026Q1",
+          "DataValue": "2.5"
+        },
+        {
+          "TimePeriod": "2026Q2",
+          "DataValue": "1.0"
+        }
+      ]
+    }
+  }
+}

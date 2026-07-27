@@ -15,6 +15,76 @@
   },
   {
     "source": "FRED",
+    "series_id": "MORTGAGE30US",
+    "value_change": 0.75,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-18"
+  },
+  {
+    "source": "FRED",
+    "series_id": "T10Y2Y",
+    "value_change": 0.45,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-20"
+  },
+  {
+    "source": "FRED",
+    "series_id": "CPIAUCSL",
+    "value_change": 2.50,
+    "unit": "index_points",
+    "as_of_date": "2026-06-10"
+  },
+  {
+    "source": "FRED",
+    "series_id": "UNRATE",
+    "value_change": 0.50,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-05"
+  },
+  {
+    "source": "FRED",
+    "series_id": "BAMLH0A0HYM2",
+    "value_change": 0.90,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-22"
+  },
+  {
+    "source": "BEA",
+    "series_id": "GDP",
+    "value_change": -1.50,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-01"
+  },
+  {
+    "source": "BEA",
+    "series_id": "PCE",
+    "value_change": 2.00,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-10"
+  },
+  {
+    "source": "BLS",
+    "series_id": "PPIACO",
+    "value_change": 5.00,
+    "unit": "index_points",
+    "as_of_date": "2026-06-12"
+  },
+  {
+    "source": "BLS",
+    "series_id": "ECI",
+    "value_change": 1.00,
+    "unit": "pct_points",
+    "as_of_date": "2026-06-15"
+  },
+  {
+    "source": "BLS",
+    "series_id": "CES0000000001",
+    "value_change": -125.0,
+    "unit": "thousands",
+    "as_of_date": "2026-06-05"
+  },
+  {
+    "source": "FRED",
     "series_id": "UNKNOWN_SERIES_ID",
     "value_change": 3.0,
     "unit": "unspecified",

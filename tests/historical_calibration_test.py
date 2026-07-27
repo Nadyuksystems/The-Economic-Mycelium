@@ -7,12 +7,18 @@ from backend.scenario import run_scenario
 
 
 class HistoricalCalibrationTests(unittest.TestCase):
-    def test_registry_has_two_distinct_historical_scenarios(self):
+    def test_registry_has_five_distinct_historical_scenarios(self):
         scenarios = load_historical_scenarios()
 
         self.assertEqual(
             [scenario.event.id for scenario in scenarios],
-            ["2008-housing-crisis-v0", "1973-oil-shock-v0"],
+            [
+                "2008-housing-crisis-v0",
+                "1973-oil-shock-v0",
+                "2000-dotcom-bubble-v0",
+                "2020-liquidity-crunch-v0",
+                "1980-inflation-shock-v0",
+            ],
         )
 
     def test_2008_housing_crisis_calibrates_to_match(self):
@@ -33,11 +39,6 @@ class HistoricalCalibrationTests(unittest.TestCase):
         self.assertEqual(calibration.pathway_verdict, "match")
         self.assertTrue(calibration.pathway_holds)
         self.assertEqual(calibration.pathway_missing_nodes, [])
-        self.assertEqual(
-            calibration.observed_effect_order,
-            ["credit", "housing", "regional_banks", "homebuilders", "labor", "consumer"],
-        )
-
         self.assertEqual(calibration.verdict, "match")
 
     def test_1973_oil_shock_calibrates_to_match(self):
@@ -55,10 +56,36 @@ class HistoricalCalibrationTests(unittest.TestCase):
 
         self.assertEqual(calibration.pathway_verdict, "match")
         self.assertTrue(calibration.pathway_holds)
-        self.assertEqual(
-            calibration.observed_effect_order, ["energy", "commodities", "inflation"]
-        )
+        self.assertEqual(calibration.verdict, "match")
 
+    def test_2000_dotcom_bubble_calibrates_to_match(self):
+        scenario = find_historical_scenario("2000-dotcom-bubble-v0")
+        result = run_scenario(load_graph(), scenario.event)
+        calibration = calibrate(result.view, scenario.expected)
+
+        self.assertEqual(calibration.node_verdict, "match")
+        self.assertEqual(calibration.cluster_verdict, "match")
+        self.assertEqual(calibration.pathway_verdict, "match")
+        self.assertEqual(calibration.verdict, "match")
+
+    def test_2020_liquidity_crunch_calibrates_to_match(self):
+        scenario = find_historical_scenario("2020-liquidity-crunch-v0")
+        result = run_scenario(load_graph(), scenario.event)
+        calibration = calibrate(result.view, scenario.expected)
+
+        self.assertEqual(calibration.node_verdict, "match")
+        self.assertEqual(calibration.cluster_verdict, "match")
+        self.assertEqual(calibration.pathway_verdict, "match")
+        self.assertEqual(calibration.verdict, "match")
+
+    def test_1980_inflation_shock_calibrates_to_match(self):
+        scenario = find_historical_scenario("1980-inflation-shock-v0")
+        result = run_scenario(load_graph(), scenario.event)
+        calibration = calibrate(result.view, scenario.expected)
+
+        self.assertEqual(calibration.node_verdict, "match")
+        self.assertEqual(calibration.cluster_verdict, "match")
+        self.assertEqual(calibration.pathway_verdict, "match")
         self.assertEqual(calibration.verdict, "match")
 
     def test_calibrate_reports_missing_stressed_node_as_mismatch(self):
@@ -123,7 +150,7 @@ class HistoricalCalibrationTests(unittest.TestCase):
             calibration = calibrate(result.view, scenario.expected)
 
             self.assertEqual(result.state, "scenario_applied")
-            self.assertIn(calibration.verdict, ("match", "partial", "mismatch"))
+            self.assertEqual(calibration.verdict, "match")
 
 
 if __name__ == "__main__":

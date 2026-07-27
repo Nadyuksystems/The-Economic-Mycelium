@@ -63,13 +63,28 @@ class DataReliabilityTests(unittest.TestCase):
             payload=_fixture_payload(series_id),
         )
 
-    def test_registry_contains_only_the_two_reviewed_fred_series(self):
+    def test_registry_contains_the_reviewed_series(self):
         self.assertEqual(self.registry.registry_version, "v1")
         self.assertEqual(
             [source.series_id for source in self.registry.sources],
-            ["FEDFUNDS", "DCOILWTICO"],
+            [
+                "FEDFUNDS",
+                "DCOILWTICO",
+                "MORTGAGE30US",
+                "T10Y2Y",
+                "CPIAUCSL",
+                "UNRATE",
+                "BAMLH0A0HYM2",
+                "GDP",
+                "PCE",
+                "PPIACO",
+                "ECI",
+                "CES0000000001",
+            ],
         )
         self.assertIsNotNone(find_source(self.registry, "FRED", "FEDFUNDS"))
+        self.assertIsNotNone(find_source(self.registry, "BEA", "GDP"))
+        self.assertIsNotNone(find_source(self.registry, "BLS", "PPIACO"))
         self.assertIsNone(find_source(self.registry, "FRED", "UNKNOWN_SERIES"))
 
     def test_snapshot_write_is_canonical_immutable_and_idempotent(self):

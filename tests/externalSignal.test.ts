@@ -130,7 +130,7 @@ test("loading the unmapped fixture signal does not fabricate a shock", async () 
   const { document, getHtml } = await renderFallbackHarness();
 
   const select = document.querySelector("#fixture-signal-select");
-  select.value = "2"; // UNKNOWN_SERIES_ID is the third fixture entry
+  select.value = "12"; // UNKNOWN_SERIES_ID is the last fixture entry
   const button = document.querySelector("#load-fixture-signal");
   await button.click();
   await new Promise((resolve) => setImmediate(resolve));

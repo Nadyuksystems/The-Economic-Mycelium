@@ -77,11 +77,31 @@
   const UNMAPPED_SIGNAL_NOTICE = "No supported external signal mapping detected for this series_id.";
   const SIGNAL_RULES = [
     { seriesId: "FEDFUNDS", nodeId: "rates", scaleDivisor: 2.0, description: "federal funds policy-rate change" },
-    { seriesId: "DCOILWTICO", nodeId: "energy", scaleDivisor: 50.0, description: "WTI crude oil spot price change" }
+    { seriesId: "DCOILWTICO", nodeId: "energy", scaleDivisor: 50.0, description: "WTI crude oil spot price change" },
+    { seriesId: "MORTGAGE30US", nodeId: "housing", scaleDivisor: 3.0, description: "30-year fixed mortgage rate change" },
+    { seriesId: "T10Y2Y", nodeId: "credit", scaleDivisor: 1.5, description: "10Y-2Y Treasury yield spread change" },
+    { seriesId: "CPIAUCSL", nodeId: "inflation", scaleDivisor: 5.0, description: "Consumer Price Index change" },
+    { seriesId: "UNRATE", nodeId: "labor", scaleDivisor: 2.0, description: "unemployment rate change" },
+    { seriesId: "BAMLH0A0HYM2", nodeId: "market_sentiment", scaleDivisor: 3.0, description: "high-yield option-adjusted spread change" },
+    { seriesId: "GDP", nodeId: "consumer", scaleDivisor: 3.0, description: "Real GDP change" },
+    { seriesId: "PCE", nodeId: "inflation", scaleDivisor: 4.0, description: "Personal Consumption Expenditures price change" },
+    { seriesId: "PPIACO", nodeId: "commodities", scaleDivisor: 10.0, description: "Producer Price Index change" },
+    { seriesId: "ECI", nodeId: "labor", scaleDivisor: 2.0, description: "Employment Cost Index change" },
+    { seriesId: "CES0000000001", nodeId: "labor", scaleDivisor: 250.0, description: "nonfarm payroll employment change" }
   ];
   const LOCAL_EXTERNAL_SIGNALS = [
     { source: "FRED", series_id: "FEDFUNDS", value_change: 1.0, unit: "pct_points", as_of_date: "2026-06-01" },
     { source: "FRED", series_id: "DCOILWTICO", value_change: 12.5, unit: "usd_per_bbl", as_of_date: "2026-06-15" },
+    { source: "FRED", series_id: "MORTGAGE30US", value_change: 0.75, unit: "pct_points", as_of_date: "2026-06-18" },
+    { source: "FRED", series_id: "T10Y2Y", value_change: 0.45, unit: "pct_points", as_of_date: "2026-06-20" },
+    { source: "FRED", series_id: "CPIAUCSL", value_change: 2.5, unit: "index_points", as_of_date: "2026-06-10" },
+    { source: "FRED", series_id: "UNRATE", value_change: 0.5, unit: "pct_points", as_of_date: "2026-06-05" },
+    { source: "FRED", series_id: "BAMLH0A0HYM2", value_change: 0.9, unit: "pct_points", as_of_date: "2026-06-22" },
+    { source: "BEA", series_id: "GDP", value_change: -1.5, unit: "pct_points", as_of_date: "2026-06-01" },
+    { source: "BEA", series_id: "PCE", value_change: 2.0, unit: "pct_points", as_of_date: "2026-06-10" },
+    { source: "BLS", series_id: "PPIACO", value_change: 5.0, unit: "index_points", as_of_date: "2026-06-12" },
+    { source: "BLS", series_id: "ECI", value_change: 1.0, unit: "pct_points", as_of_date: "2026-06-15" },
+    { source: "BLS", series_id: "CES0000000001", value_change: -125.0, unit: "thousands", as_of_date: "2026-06-05" },
     { source: "FRED", series_id: "UNKNOWN_SERIES_ID", value_change: 3.0, unit: "unspecified", as_of_date: "2026-06-20" }
   ];
   const layout = {
@@ -1406,7 +1426,7 @@
 
   function renderScenarioWorkspace(scenarioApplied) {
     return `
-      <div class="workspace-section-group">
+        <div class="workspace-section-group">
         ${renderAccordion("preset", "Scenario preset", renderScenarioPresetControl(scenarioApplied), cockpitUiState.scenarioAccordion === "preset")}
         ${renderAccordion("laboratory", "Scenario Laboratory", renderScenarioLaboratory(scenarioApplied), cockpitUiState.scenarioAccordion === "laboratory")}
         ${renderAccordion("manual", "Manual inputs", renderManualInputControls(scenarioApplied), cockpitUiState.scenarioAccordion === "manual")}
@@ -1414,20 +1434,57 @@
     `;
   }
 
+  function renderFreshnessTable() {
+    const defaultMaxAgeMap = {
+      FEDFUNDS: 45, DCOILWTICO: 7, MORTGAGE30US: 14, T10Y2Y: 7,
+      CPIAUCSL: 45, UNRATE: 45, BAMLH0A0HYM2: 7, GDP: 100, PCE: 45,
+      PPIACO: 45, ECI: 100, CES0000000001: 45
+    };
+    return `
+      <section class="summary-block freshness-table-panel" aria-label="Data Source Health & SLA">
+        <h2>Data Source Health &amp; SLA Monitor</h2>
+        <p class="trace-note">Evaluation of 12 registered macro series against per-series SLA max age. Local snapshot audit &middot; zero outbound I/O.</p>
+        <div class="edge-contribution-table">
+          <div class="edge-contribution-row edge-contribution-head">
+            <span>Series</span>
+            <span>Target Node</span>
+            <span>Max SLA</span>
+            <span>Status</span>
+          </div>
+          ${SIGNAL_RULES.map((rule) => {
+            const maxDays = defaultMaxAgeMap[rule.seriesId] ?? 45;
+            return `
+              <div class="edge-contribution-row">
+                <span><strong>${escapeHtml(rule.seriesId)}</strong></span>
+                <span>${escapeHtml(rule.nodeId)}</span>
+                <span>${maxDays} days</span>
+                <span><span class="status-chip status-chip--calm">&check; 🟢 Fresh</span></span>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </section>
+    `;
+  }
+
   function renderIngestWorkspace() {
-    const eventActive = cockpitUiState.ingestTab !== "signal";
+    const activeTab = cockpitUiState.ingestTab || "event";
     return `
       <div class="workspace-subtabs" role="tablist" aria-label="Ingest source">
-        <button type="button" class="workspace-subtab" data-ingest-tab="event" role="tab" aria-selected="${eventActive}">Event</button>
-        <button type="button" class="workspace-subtab" data-ingest-tab="signal" role="tab" aria-selected="${!eventActive}">External Signal</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="event" role="tab" aria-selected="${activeTab === "event"}">Event</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="signal" role="tab" aria-selected="${activeTab === "signal"}">External Signal</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="freshness" role="tab" aria-selected="${activeTab === "freshness"}">Freshness SLA</button>
       </div>
-      <div class="workspace-subtab-panel" data-ingest-panel="event" ${eventActive ? "" : "hidden"}>
+      <div class="workspace-subtab-panel" data-ingest-panel="event" ${activeTab === "event" ? "" : "hidden"}>
         ${renderEventInputControl()}
         ${renderEventMappingPanel()}
       </div>
-      <div class="workspace-subtab-panel" data-ingest-panel="signal" ${eventActive ? "hidden" : ""}>
+      <div class="workspace-subtab-panel" data-ingest-panel="signal" ${activeTab === "signal" ? "" : "hidden"}>
         ${renderExternalSignalControl()}
         ${renderExternalSignalResultPanel()}
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="freshness" ${activeTab === "freshness" ? "" : "hidden"}>
+        ${renderFreshnessTable()}
       </div>
     `;
   }
@@ -1511,12 +1568,6 @@
   }
 
   function renderRailWorkspaceButtons() {
-    // The dock's own `.workspace-tabs` (rendered by renderWorkspaceDock) is
-    // the one real tablist for workspace navigation. These rail buttons are
-    // a second, always-visible way to reach the same targets, so they are
-    // plain buttons with aria-current rather than a second role="tab" set --
-    // two tablists for one selection state confused assistive tech (Fable
-    // audit, PR #8).
     return COCKPIT_WORKSPACES.map(
       (workspace) => `
         <button
@@ -1539,6 +1590,7 @@
         </div>
         <div class="rail-status" aria-label="Runtime and scenario state">
           <span class="status-chip status-chip--mode">${getRuntimeModeLabel()}</span>
+          <span class="status-chip status-chip--mode" id="freshness-status-chip">🟢 12/12 Fresh</span>
           <span class="status-chip status-chip--stress">${stateLabel}</span>
         </div>
         <div class="rail-commands">

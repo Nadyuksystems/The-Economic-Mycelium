@@ -20,6 +20,7 @@ from .external_adapter import (
     SignalIngestionResult,
     normalize_signal,
 )
+from .freshness_monitor import RegistryFreshnessReport, evaluate_registry_freshness
 from .fred_client import FredClientError, get_fred_api_key
 from .fred_replay import FredReplayError, FredSnapshotValidationError
 from .live_ingestion import UnregisteredLiveSeriesError, ingest_live_fred
@@ -27,7 +28,6 @@ from .sample_data import find_event, load_events, load_graph
 from .scenario import has_nonzero_manual_inputs, reset_scenario, run_scenario
 from .snapshot_store import SnapshotStoreError
 from .source_registry import SourceRegistryError
-
 
 app = FastAPI(
     title="Economic Mycelium Local Backend",
@@ -67,6 +67,14 @@ def get_events() -> list[EconomicEvent]:
     return load_events()
 
 
+@app.get("/data/freshness", response_model=RegistryFreshnessReport)
+def get_freshness() -> RegistryFreshnessReport:
+    """V1.3 Automated Source Freshness Monitor: return freshness evaluation
+    report for all enabled series in the source registry."""
+
+    return evaluate_registry_freshness()
+
+
 @app.post("/scenario/run", response_model=ScenarioResult)
 def post_scenario_run(
     request: ScenarioRunRequest | None = None,
@@ -96,21 +104,6 @@ def post_scenario_reset() -> ScenarioResult:
 
 @app.post("/event/ingest", response_model=EventIngestionResult)
 def post_event_ingest(request: EventIngestionRequest) -> EventIngestionResult:
-    """Manual Event Ingestion V0: deterministically map plain-language event
-    text to existing manual shock inputs and/or a scenario preset, then run
-    the existing scenario engine using those mapped inputs.
-
-    Priority for the resulting scenario:
-    1. Explicit nonzero manual_inputs on this request.
-    2. Nonzero event-mapped inputs from the deterministic parser.
-    3. A mapping-suggested preset, else a selected_preset_id that names a
-       non-default preset (only a deliberate, non-default selection counts
-       as an explicit fallback choice; the default preset id alone is
-       indistinguishable from an untouched UI control).
-    4. An unmapped event with no explicit fallback runs with zero shocks so
-       no causality is fabricated from text the parser could not interpret.
-    """
-
     mapping = map_event_text(request.event_text)
     graph = load_graph()
     default_preset_id = "fed-rate-hike-v0"
@@ -144,11 +137,6 @@ def post_event_ingest(request: EventIngestionRequest) -> EventIngestionResult:
 
 @app.post("/signal/ingest", response_model=SignalIngestionResult)
 def post_signal_ingest(request: SignalIngestionRequest) -> SignalIngestionResult:
-    """External Data Adapter Live V0: normalize an explicitly supplied
-    ExternalSignal (a static fixture reading or a manually entered value)
-    and run the existing scenario engine on the result. No network I/O —
-    see POST /signal/fetch-live for the live-fetch counterpart."""
-
     normalization = normalize_signal(request.signal)
     graph = load_graph()
     scenario = run_scenario(graph, normalization.event)
@@ -158,11 +146,6 @@ def post_signal_ingest(request: SignalIngestionRequest) -> SignalIngestionResult
 
 @app.post("/signal/fetch-live", response_model=SignalIngestionResult)
 def post_signal_fetch_live(request: LiveSignalFetchRequest) -> SignalIngestionResult:
-    """V1 live FRED boundary: fetch a registered series, save the raw response,
-    validate and replay it through the existing deterministic engine, persist
-    the ingestion manifest, then atomically promote it as latest-known-good.
-    The response shape remains the V0 SignalIngestionResult contract."""
-
     if get_fred_api_key() is None:
         raise HTTPException(
             status_code=503,
