@@ -356,12 +356,22 @@ class ScenarioViewModel(BaseModel):
     causal_trace: CausalTrace
 
 
+class MatrixShockInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str
+    magnitude: float = Field(ge=0, le=1)
+    wave_delay: int = Field(default=0, ge=0, le=10)
+    duration: int = Field(default=3, ge=1, le=10)
+
+
 class ScenarioRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event_id: str = "fed-rate-hike-v0"
     options: PropagationOptions = Field(default_factory=PropagationOptions)
     manual_inputs: ManualScenarioInputs | None = None
+    shock_matrix: list[MatrixShockInput] | None = None
 
 
 class ScenarioResult(BaseModel):
@@ -406,3 +416,68 @@ class HealthStatus(BaseModel):
     mode: Literal["local-sample"]
     external_apis: bool
     database: bool
+
+
+class PathSensitivityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_node_id: str
+    target_node_id: str
+    shock_magnitude: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class PathSensitivityDetail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path_nodes: list[str]
+    path_edges: list[str]
+    attenuation_factor: float
+    marginal_sensitivity: float
+    wave_latency: int
+    primary_bottleneck: str
+    primary_amplifier: str
+    path_label: str
+
+
+class PathSensitivityReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_node_id: str
+    target_node_id: str
+    shock_magnitude: float = Field(ge=0, le=1)
+    paths: list[PathSensitivityDetail]
+    dominant_path: PathSensitivityDetail | None = None
+    summary_explanation: str
+    boundary_notice: str
+
+
+class ReportBrandingOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    institution_title: str = Field(default="Macro Stress Terminal", max_length=120)
+    analyst_notes: str | None = Field(default=None, max_length=2000)
+    classification_label: Literal[
+        "UNCLASSIFIED",
+        "INTERNAL USE ONLY",
+        "CONFIDENTIAL",
+        "RESTRICTED",
+    ] = Field(default="UNCLASSIFIED")
+    brand_color: str = Field(default="#1e3a8a", max_length=30)
+
+
+class ReportExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    branding: ReportBrandingOptions = Field(default_factory=ReportBrandingOptions)
+
+
+class ReportExportResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    filename: str
+    html_content: str
+    report_model: dict
+
+

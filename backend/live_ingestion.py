@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from .ingestion_store import IngestionStore
 from .sample_data import load_graph
 from .snapshot_store import SnapshotStore
 from .source_registry import find_source, load_source_registry
+from .vintage_store import VintageStore
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 
@@ -71,4 +73,33 @@ def ingest_live_fred(
         replay.manifest,
         promoted_at=resolved_retrieved_at,
     )
+
+    v_store = VintageStore(data_root / "db" / "mycelium_vintages.db")
+    v_store.seed_from_registry()
+    v_store.save_raw_snapshot(
+        series_id=source.series_id,
+        provider=source.provider,
+        payload_json=json.dumps(payload),
+        payload_hash=raw_record.checksum,
+        retrieved_at=resolved_retrieved_at.isoformat(),
+    )
+    v_store.save_observations(
+        series_id=source.series_id,
+        observations=[
+            {"date": obs.observation_date.isoformat(), "value": obs.value}
+            for obs in replay.observations
+        ],
+        raw_snapshot_hash=raw_record.checksum,
+        vintage_date=resolved_retrieved_at.date().isoformat(),
+    )
+    v_store.save_manifest(
+        manifest_id=replay.manifest.ingestion_id,
+        series_id=source.series_id,
+        raw_payload_hash=raw_record.checksum,
+        event_hash=replay.event_checksum,
+        causal_trace_hash=replay.causal_trace_checksum,
+        ingested_at=resolved_retrieved_at.isoformat(),
+    )
+
     return LiveFredIngestionResult(replay=replay, latest_good=latest_good)
+

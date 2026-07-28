@@ -33,10 +33,10 @@ Building a bulletproof data pipeline over official macro observations with zero 
 
 Transforming the session terminal into a persistent local intelligence system.
 
-- [ ] **V2.0 Local SQLite / DuckDB Vintage Store**: Embedded database for multi-year historical vintage storage, revision tracking, and zero-latency time series queries.
-- [ ] **V2.1 Interactive Shock Matrix Builder**: Multi-shock custom scenario builder allowing users to combine 3+ simultaneous macro shocks with custom wave delays.
-- [ ] **V2.2 Causal Path Sensitivity Inspector**: Deep-dive tendril inspector calculating edge sensitivity, bottlenecks, and stress attenuation across graph paths.
-- [ ] **V2.3 Custom Report Branding & PDF Exporter**: PDF export engine with executive summary generation, high-res graph renders, and custom metadata.
+- [x] **V2.0 Local SQLite / DuckDB Vintage Store**: Embedded database for multi-year historical vintage storage, revision tracking, and zero-latency time series queries.
+- [x] **V2.1 Interactive Shock Matrix Builder**: Multi-shock custom scenario builder allowing users to combine 3+ simultaneous macro shocks with custom wave delays.
+- [x] **V2.2 Causal Path Sensitivity Inspector**: Deep-dive tendril inspector calculating edge sensitivity, bottlenecks, and stress attenuation across graph paths.
+- [x] **V2.3 Custom Report Branding & PDF Exporter**: PDF export engine with executive summary generation, high-res graph renders, and custom metadata.
 
 ---
 

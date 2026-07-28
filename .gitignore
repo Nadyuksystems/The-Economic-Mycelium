@@ -8,3 +8,5 @@ venv/
 data/raw/
 data/normalized/
 data/manifests/
+data/db/
+

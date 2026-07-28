@@ -2,6 +2,76 @@
 
 ## 2026-07-27 America/Phoenix
 
+### Session 33 V2.3 Custom Report Branding & PDF Exporter
+
+Status: complete.
+
+Implemented:
+- Added architectural specification `docs/architecture/v2.3-custom-report-branding-pdf.md` defining custom institution branding, classification stamp badges (`UNCLASSIFIED`, `INTERNAL USE ONLY`, `CONFIDENTIAL`, `RESTRICTED`), analyst commentary blocks, and PDF print trigger pipeline (`triggerPrintPdfReport`).
+- Updated `backend/contracts.py`: added `ReportBrandingOptions`, `ReportExportRequest`, and `ReportExportResponse` Pydantic models.
+- Updated `backend/main.py`: added `POST /report/export` REST API endpoint.
+- Updated `src/reportExport.js`: extended `buildScenarioReportModel()` to merge custom branding options, updated `renderHeaderSection()` to render custom institution header, classification stamp badge, and analyst commentary box, and added `triggerPrintPdfReport()`.
+- Updated `src/styles.css`: added styles for `.report-branding-modal`, `.classification-stamp`, and `.analyst-notes-block`.
+- Created unit test suites `tests/report_export_backend_test.py` (Python backend) and updated `tests/reportExport.test.ts` (JS DOM harness).
+
+Verification:
+- `cmd /c npm test`: 71 JavaScript tests and 119 Python backend tests passed cleanly (190 total tests green, 0 failures).
+- `python -m compileall -q backend` passed cleanly.
+- Marked V2.3 `[x]` in `docs/product-roadmap-tiers.md` (Rare Tier 100% complete!). Updated `CURRENT_STATE.md` and `WORKLOG.md`.
+
+### Session 32 V2.2 Causal Path Sensitivity Inspector
+
+Status: complete.
+
+Implemented:
+- Added architectural specification `docs/architecture/v2.2-causal-path-sensitivity.md` defining multi-hop graph path attenuation math, bottleneck/amplifier edge scoring, wave latency sums, and marginal sensitivity ($\frac{\Delta S_{\text{target}}}{\Delta S_{\text{source}}}$).
+- Updated `backend/contracts.py`: added `PathSensitivityRequest`, `PathSensitivityDetail`, and `PathSensitivityReport` Pydantic models.
+- Created `backend/causal_sensitivity.py`: implemented `find_all_paths` (DFS path finder up to depth 4), `calculate_path_detail` (attenuation product, latency sum, marginal sensitivity delta simulation, primary bottleneck identification), and `inspect_path_sensitivity` (report builder).
+- Updated `backend/main.py`: added `POST /causal/sensitivity` REST API endpoint.
+- Updated `src/app.js`: added `pathSensitivitySourceId` and `pathSensitivityTargetId` state, `calculatePathSensitivityLocal()` for local fallback parity, `renderPathSensitivityPanel()` in Trace workspace dock, `renderPathSensitivityInspectorCard()` in sticky node selection inspector, and event listeners for node pair selection.
+- Updated `src/styles.css`: added styles for `.path-sensitivity-panel`, `.sensitivity-metric-grid`, `.bottleneck-badge`, and `.path-sensitivity-controls`.
+- Created unit test suites `tests/causal_sensitivity_test.py` (Python backend) and `tests/causalSensitivityUi.test.ts` (JS DOM harness).
+
+Verification:
+- `cmd /c npm test`: 69 JavaScript tests and 117 Python backend tests passed cleanly (186 total tests green, 0 failures).
+- `python -m compileall -q backend` passed.
+- `node --check src/app.js` passed with zero syntax errors.
+- Updated `docs/product-roadmap-tiers.md` (marked V2.2 `[x]`), `CURRENT_STATE.md`, and `WORKLOG.md`.
+
+### Session 31 V2.1 Interactive Shock Matrix Builder
+
+Status: complete.
+
+Implemented:
+- Added architectural spec `docs/architecture/v2.1-shock-matrix-builder.md` defining multi-shock compound scenario builder schema, wave staggering math, and execution flow.
+- Updated `backend/contracts.py`: added `MatrixShockInput` model (`node_id`, `magnitude`, `wave_delay`, `duration`) and `shock_matrix: list[MatrixShockInput] | None = None` to `ScenarioRunRequest`.
+- Updated `backend/scenario.py`: added `_matrix_scenario_event()` helper and updated `run_scenario()` to build compound `EconomicEvent` shocks when `shock_matrix` is supplied.
+- Updated `backend/main.py`: passed `resolved_request.shock_matrix` to `run_scenario()`.
+- Updated `src/app.js`: added `shockMatrixRows` state, `renderShockMatrixBuilder(scenarioApplied)` accordion view, `executeShockMatrix()`, `runLocalMatrixScenario()`, form sync logic, and interactive event listeners for adding/removing rows and range slider live updates.
+- Updated `src/styles.css`: added styles for `.shock-matrix-builder`, `.shock-matrix-row`, `.shock-matrix-field`, and action buttons.
+- Created unit test suites `tests/shock_matrix_test.py` (Python) and `tests/shockMatrixUi.test.ts` (JS DOM harness).
+
+Verification:
+- `cmd /c npm test`: 68 JavaScript tests and 112 Python backend tests passed cleanly (180 total tests green, 0 failures).
+- `python -m compileall -q backend` passed.
+- Updated `docs/product-roadmap-tiers.md` (marked V2.1 `[x]`), `CURRENT_STATE.md`, and `WORKLOG.md`.
+
+### Session 30 V2.0 Local SQLite / DuckDB Vintage Store
+
+Status: complete.
+
+Implemented:
+- Added architectural spec `docs/architecture/v2.0-vintage-store.md` defining SQLite database schema (`macro_series`, `raw_snapshots`, `macro_observations`, `ingestion_manifests`), point-in-time `as_of_date` query semantics, and boundary guarantees.
+- Created `backend/vintage_store.py` (`VintageStore`) with schema auto-provisioning, source registry seeding for 12 series, raw snapshot hashing, observation vintage point-in-time filtering, manifest indexing, and connection management.
+- Integrated `VintageStore` into live ingestion in `backend/live_ingestion.py`.
+- Exposed REST API endpoints `GET /data/vintages/summary` and `GET /data/series/{series_id}/vintages` in `backend/main.py`.
+- Added unit test suite `tests/vintage_store_test.py` covering schema initialization, seeding, observation persistence, revision tracking, `as_of_date` vintage filtering, manifest indexing, and REST endpoints.
+
+Verification:
+- `cmd /c npm test`: 65 JavaScript tests and 109 backend tests passed cleanly (174 total tests green, 0 failures).
+- `python -m compileall -q backend` passed.
+- Updated `docs/product-roadmap-tiers.md` (marked V2.0 `[x]`, initiating the Rare Tier), `CURRENT_STATE.md`, and `WORKLOG.md`.
+
 ### Session 29 V1.4 Historical Scenario Calibration Pack
 
 Status: complete.

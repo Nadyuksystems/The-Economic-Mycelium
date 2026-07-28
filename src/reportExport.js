@@ -475,9 +475,14 @@
     };
   }
 
-  function buildScenarioReportModel(run, generatedAt = new Date().toISOString()) {
+  function buildScenarioReportModel(run, branding = {}, generatedAt = new Date().toISOString()) {
     if (!run || typeof run !== "object") {
       throw new Error("A stored scenario run is required to build a report.");
+    }
+
+    if (typeof branding === "string") {
+      generatedAt = branding;
+      branding = {};
     }
 
     const nodes = buildNodes(run);
@@ -507,6 +512,12 @@
         generated_at: generatedAt,
         version_label: REPORT_VERSION_LABEL
       },
+      branding: {
+        institution_title: branding?.institution_title || "The Economic Mycelium",
+        analyst_notes: branding?.analyst_notes || null,
+        classification_label: branding?.classification_label || "UNCLASSIFIED",
+        brand_color: branding?.brand_color || "#1e3a8a"
+      },
       executiveSnapshot,
       scenarioInputs: buildScenarioInputs(run, nodeLabelById),
       nodes,
@@ -525,13 +536,22 @@
     return `<div class="report-meta-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value ?? "Not available")}</strong></div>`;
   }
 
-  function renderHeaderSection(header) {
+  function renderHeaderSection(header, branding = {}) {
+    const title = branding.institution_title || "The Economic Mycelium";
+    const classification = branding.classification_label || "UNCLASSIFIED";
+    const notes = branding.analyst_notes;
+    const classBadgeSlug = classification.toLowerCase().replace(/ /g, "-");
+
     return `
       <header class="report-header">
-        <p class="report-eyebrow">The Economic Mycelium</p>
+        <div class="report-banner-line">
+          <p class="report-eyebrow">${escapeHtml(title)}</p>
+          <span class="classification-stamp badge-${classBadgeSlug}">${escapeHtml(classification)}</span>
+        </div>
         <h1>Scenario Report V0</h1>
         <h2>A. Report Header</h2>
         <h3>${escapeHtml(header.scenario_name)}</h3>
+        ${notes ? `<div class="analyst-notes-block"><strong>Analyst Commentary:</strong><p>${escapeHtml(notes)}</p></div>` : ""}
         <div class="report-meta-grid">
           ${renderMetaRow("Run identifier", header.run_id)}
           ${renderMetaRow("Execution mode", header.execution_mode)}
@@ -903,6 +923,13 @@
     .badge-elevated { background: #fdf1dc; border-color: #eac98b; }
     .badge-high { background: #fbe3d7; border-color: #e3a482; }
     .badge-extreme { background: #f8d7da; border-color: #e3a4ac; }
+    .report-banner-line { display: flex; justify-content: space-between; align-items: center; }
+    .classification-stamp { display: inline-block; padding: 3px 10px; font-weight: 800; font-size: 0.72rem; letter-spacing: 0.08em; border-radius: 4px; border: 1px solid #c7cdd1; text-transform: uppercase; }
+    .classification-stamp.badge-unclassified { background: #eef0f1; color: #495057; }
+    .classification-stamp.badge-internal-use-only { background: #e7f5ff; color: #1c7ed6; border-color: #a5d8ff; }
+    .classification-stamp.badge-confidential { background: #fff9db; color: #f59f00; border-color: #ffe066; }
+    .classification-stamp.badge-restricted { background: #ffe3e3; color: #e03131; border-color: #ffa8a8; }
+    .analyst-notes-block { margin: 12px 0; padding: 10px 14px; background: #f8f9fa; border-left: 4px solid #1e3a8a; border-radius: 4px; font-size: 0.85rem; line-height: 1.5; }
     .report-note { font-size: 0.8rem; color: #5b6470; }
     .report-limitations li { margin-bottom: 6px; }
     .report-json { white-space: pre-wrap; word-break: break-word; background: #f7f8f9; border: 1px solid #dfe3e6; border-radius: 6px; padding: 12px; font-size: 0.74rem; max-height: 640px; overflow: auto; }
@@ -924,6 +951,7 @@
 
   function renderScenarioReportHtml(reportModel) {
     const title = `Scenario Report V0 - ${reportModel.header.scenario_name}`;
+    const branding = reportModel.branding || {};
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -933,7 +961,7 @@
 <style>${REPORT_STYLES}</style>
 </head>
 <body>
-${renderHeaderSection(reportModel.header)}
+${renderHeaderSection(reportModel.header, branding)}
 ${renderExecutiveSnapshotSection(reportModel.executiveSnapshot)}
 ${renderScenarioInputsSection(reportModel.scenarioInputs)}
 ${renderModeledNetworkStateSection(reportModel.nodes, reportModel.edges)}
@@ -951,7 +979,7 @@ ${renderAppendixSection(reportModel.appendix)}
 
   function downloadScenarioReport(run, options = {}) {
     try {
-      const reportModel = buildScenarioReportModel(run, options.generatedAt);
+      const reportModel = buildScenarioReportModel(run, options.branding || options, options.generatedAt);
       const html = renderScenarioReportHtml(reportModel);
       const filename = buildReportFileName(reportModel);
       const blob = new Blob([html], { type: "text/html" });
@@ -969,6 +997,28 @@ ${renderAppendixSection(reportModel.appendix)}
     }
   }
 
+  function triggerPrintPdfReport(run, options = {}) {
+    try {
+      const reportModel = buildScenarioReportModel(run, options.branding || options, options.generatedAt);
+      const html = renderScenarioReportHtml(reportModel);
+      if (typeof window !== "undefined" && typeof window.open === "function") {
+        const printWin = window.open("", "_blank");
+        if (printWin) {
+          printWin.document.write(html);
+          printWin.document.close();
+          printWin.focus();
+          setTimeout(() => {
+            if (typeof printWin.print === "function") printWin.print();
+          }, 250);
+          return { ok: true };
+        }
+      }
+      return { ok: false, error: "Window opening unavailable" };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Unknown print error" };
+    }
+  }
+
   const api = {
     escapeHtml,
     formatNumber,
@@ -977,7 +1027,8 @@ ${renderAppendixSection(reportModel.appendix)}
     buildScenarioReportModel,
     renderScenarioReportHtml,
     buildReportFileName,
-    downloadScenarioReport
+    downloadScenarioReport,
+    triggerPrintPdfReport
   };
 
   if (typeof window !== "undefined") {

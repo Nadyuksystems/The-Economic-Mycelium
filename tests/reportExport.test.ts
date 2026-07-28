@@ -468,3 +468,34 @@ test("export produces a downloadable standalone HTML file with success feedback"
   assert.match(downloads[0].filename, /^economic-mycelium-scenario-report-.*\.html$/);
   assert.match(statusElement.textContent, /^Exported economic-mycelium-scenario-report-/);
 });
+
+test("custom branding options inject institution title, classification badge, and analyst commentary", async () => {
+  const { context } = await renderFallbackHarness();
+  const api = getReportApi(context);
+  const run = makeMinimalRun();
+
+  const branding = {
+    institution_title: "Acme Macro Desk",
+    analyst_notes: "Elevated regional stress observed.",
+    classification_label: "CONFIDENTIAL"
+  };
+
+  const model = api.buildScenarioReportModel(run, branding);
+  assert.equal(model.branding.institution_title, "Acme Macro Desk");
+  assert.equal(model.branding.classification_label, "CONFIDENTIAL");
+
+  const html = api.renderScenarioReportHtml(model);
+  assert.match(html, /Acme Macro Desk/);
+  assert.match(html, /CONFIDENTIAL/);
+  assert.match(html, /Elevated regional stress observed\./);
+});
+
+test("triggerPrintPdfReport returns valid print status structure", async () => {
+  const { context } = await renderFallbackHarness();
+  const api = getReportApi(context);
+  const run = makeMinimalRun();
+
+  const res = api.triggerPrintPdfReport(run, { institution_title: "Print Test" });
+  assert.ok(typeof res.ok === "boolean");
+});
+

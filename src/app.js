@@ -162,6 +162,12 @@
   let lastSignalFetchError = null;
   let selectedFixtureSignalIndex = 0;
   let liveSeriesIdInput = "FEDFUNDS";
+  let shockMatrixRows = [
+    { nodeId: "rates", magnitude: 0.40, waveDelay: 0, duration: 2 },
+    { nodeId: "energy", magnitude: 0.30, waveDelay: 2, duration: 3 }
+  ];
+  let pathSensitivitySourceId = "rates";
+  let pathSensitivityTargetId = "housing";
   let runHistory = [];
   let runCounter = 0;
   let baselineRunSnapshot = null;
@@ -696,6 +702,132 @@
     }
 
     runLocalEventIngestion(text, manualOverride, currentPresetId);
+  }
+
+  function syncFormDraftsFromDom() {
+    const eventTextEl = document.querySelector("#event-text-input");
+    if (eventTextEl && typeof eventTextEl.value === "string") {
+      eventInputText = eventTextEl.value;
+    }
+    const presetEl = document.querySelector("#scenario-preset");
+    if (presetEl && presetEl.value) {
+      selectedEventId = presetEl.value;
+    }
+    const fixtureEl = document.querySelector("#fixture-signal-select");
+    if (fixtureEl && fixtureEl.value !== "" && fixtureEl.value !== undefined) {
+      const idx = parseInt(fixtureEl.value, 10);
+      if (!Number.isNaN(idx)) {
+        selectedFixtureSignalIndex = idx;
+      }
+    }
+    const liveInputEl = document.querySelector("#live-series-id-input");
+    if (liveInputEl && typeof liveInputEl.value === "string" && liveInputEl.value.trim() !== "") {
+      liveSeriesIdInput = liveInputEl.value;
+    }
+    document.querySelectorAll("[data-manual-input]").forEach((el) => {
+      const name = el.dataset?.manualInput;
+      if (name && el.value !== "" && el.value !== undefined) {
+        const parsed = parseFloat(el.value);
+        if (!Number.isNaN(parsed)) {
+          manualInputs[name] = parsed;
+        }
+      }
+    });
+
+    const rowEls = document.querySelectorAll("[data-matrix-row]");
+    if (rowEls.length > 0) {
+      const parsedRows = [];
+      rowEls.forEach((rowEl, index) => {
+        const nodeEl = typeof rowEl?.querySelector === "function" ? rowEl.querySelector('[data-matrix-field="nodeId"]') : document.querySelector(`[data-matrix-field="nodeId"][data-row="${index}"]`);
+        const magEl = typeof rowEl?.querySelector === "function" ? rowEl.querySelector('[data-matrix-field="magnitude"]') : document.querySelector(`[data-matrix-field="magnitude"][data-row="${index}"]`);
+        const delayEl = typeof rowEl?.querySelector === "function" ? rowEl.querySelector('[data-matrix-field="waveDelay"]') : document.querySelector(`[data-matrix-field="waveDelay"][data-row="${index}"]`);
+        const durEl = typeof rowEl?.querySelector === "function" ? rowEl.querySelector('[data-matrix-field="duration"]') : document.querySelector(`[data-matrix-field="duration"][data-row="${index}"]`);
+
+        const nodeId = nodeEl?.value || shockMatrixRows[index]?.nodeId || "rates";
+        const magnitude = parseFloat(magEl?.value || String(shockMatrixRows[index]?.magnitude ?? 0.5));
+        const waveDelay = parseInt(delayEl?.value || String(shockMatrixRows[index]?.waveDelay ?? 0), 10);
+        const duration = parseInt(durEl?.value || String(shockMatrixRows[index]?.duration ?? 1), 10);
+        if (nodeId && !Number.isNaN(magnitude)) {
+          parsedRows.push({
+            nodeId,
+            magnitude,
+            waveDelay: Number.isNaN(waveDelay) ? 0 : waveDelay,
+            duration: Number.isNaN(duration) ? 1 : duration
+          });
+        }
+      });
+      if (parsedRows.length > 0) {
+        shockMatrixRows = parsedRows;
+      }
+    }
+  }
+
+  async function executeShockMatrix() {
+    syncFormDraftsFromDom();
+    if (!shockMatrixRows.length) return;
+
+    selectedEdgeKey = null;
+    lastSignalResult = null;
+    lastSignalIsLive = false;
+    lastSignalFetchError = null;
+    lastEventMapping = null;
+    cockpitUiState.activeWorkspace = "scenario";
+    cockpitUiState.scenarioAccordion = "matrix";
+
+    const payloadShocks = shockMatrixRows.map((r) => ({
+      node_id: r.nodeId,
+      magnitude: r.magnitude,
+      wave_delay: r.waveDelay,
+      duration: r.duration
+    }));
+
+    if (activeRuntimeMode === BACKEND_MODE) {
+      try {
+        const result = await fetchBackendJson("/scenario/run", {
+          method: "POST",
+          body: JSON.stringify({
+            shock_matrix: payloadShocks
+          })
+        });
+        renderScenarioResult(result.scenario);
+        return;
+      } catch {
+        activeRuntimeMode = LOCAL_FALLBACK_MODE;
+      }
+    }
+
+    runLocalMatrixScenario(shockMatrixRows);
+  }
+
+  function runLocalMatrixScenario(matrixRows) {
+    if (!activeGraph) {
+      renderError("Local scenario data is unavailable.");
+      return;
+    }
+
+    const shocks = matrixRows.map((item) => ({
+      nodeId: item.nodeId,
+      shock: item.magnitude,
+      delay: item.waveDelay,
+      duration: item.duration,
+      note: `Matrix shock applied to ${item.nodeId} (magnitude ${item.magnitude.toFixed(2)}, delay wave ${item.waveDelay + 1}, duration ${item.duration}).`
+    }));
+
+    const event = {
+      id: "matrix-scenario-v0",
+      label: "Compound shock matrix scenario",
+      origin: "shock_matrix",
+      summary: "Compound shock matrix across: " + shocks.map((s) => s.nodeId).join(", ") + ".",
+      description: "A local, deterministic multi-shock scenario assembled from the Interactive Shock Matrix Builder.",
+      shocks: shocks,
+      confidence: 1.0
+    };
+
+    const result = runStressPropagation(activeGraph, event);
+    const baselineStep = result.timeline[0];
+    const finalStep = result.timeline[result.timeline.length - 1];
+
+    renderShell(activeGraph, event, baselineStep, finalStep, true);
   }
 
   function runLocalEventIngestion(text, manualOverride, currentPresetId) {
@@ -1426,10 +1558,61 @@
 
   function renderScenarioWorkspace(scenarioApplied) {
     return `
-        <div class="workspace-section-group">
+      <div class="workspace-section-group">
         ${renderAccordion("preset", "Scenario preset", renderScenarioPresetControl(scenarioApplied), cockpitUiState.scenarioAccordion === "preset")}
         ${renderAccordion("laboratory", "Scenario Laboratory", renderScenarioLaboratory(scenarioApplied), cockpitUiState.scenarioAccordion === "laboratory")}
         ${renderAccordion("manual", "Manual inputs", renderManualInputControls(scenarioApplied), cockpitUiState.scenarioAccordion === "manual")}
+        ${renderAccordion("matrix", "Shock Matrix Builder", renderShockMatrixBuilder(scenarioApplied), cockpitUiState.scenarioAccordion === "matrix")}
+      </div>
+    `;
+  }
+
+  function renderShockMatrixBuilder(scenarioApplied) {
+    const nodeOptions = [
+      "rates", "housing", "credit", "regional_banks", "energy",
+      "commodities", "inflation", "consumer", "labor", "market_sentiment",
+      "homebuilders", "volatility"
+    ];
+
+    return `
+      <div class="shock-matrix-builder" aria-label="Interactive Shock Matrix Builder">
+        <p class="manual-inputs-title">Multi-Shock Composer <span>Staggered wave shocks</span></p>
+        <p class="manual-inputs-note">Combine 3+ simultaneous or delayed shocks across graph nodes with custom wave delays and duration windows.</p>
+
+        <div class="shock-matrix-table" id="shock-matrix-table">
+          ${shockMatrixRows
+            .map(
+              (row, index) => `
+            <div class="shock-matrix-row" data-matrix-row="${index}">
+              <div class="shock-matrix-field">
+                <label>Node</label>
+                <select data-matrix-field="nodeId" data-row="${index}" ${scenarioApplied ? "disabled" : ""}>
+                  ${nodeOptions.map((n) => `<option value="${n}" ${row.nodeId === n ? "selected" : ""}>${titleCase(n)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="shock-matrix-field">
+                <label>Magnitude: <strong data-matrix-val="${index}">${row.magnitude.toFixed(2)}</strong></label>
+                <input type="range" data-matrix-field="magnitude" data-row="${index}" min="0.00" max="1.00" step="0.01" value="${row.magnitude}" ${scenarioApplied ? "disabled" : ""} />
+              </div>
+              <div class="shock-matrix-field">
+                <label>Wave Delay</label>
+                <input type="number" data-matrix-field="waveDelay" data-row="${index}" min="0" max="10" step="1" value="${row.waveDelay}" ${scenarioApplied ? "disabled" : ""} />
+              </div>
+              <div class="shock-matrix-field">
+                <label>Duration</label>
+                <input type="number" data-matrix-field="duration" data-row="${index}" min="1" max="10" step="1" value="${row.duration}" ${scenarioApplied ? "disabled" : ""} />
+              </div>
+              <button type="button" class="remove-matrix-shock-row" data-remove-row="${index}" ${scenarioApplied ? "disabled" : ""}>&times;</button>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+
+        <div class="shock-matrix-actions">
+          <button type="button" class="command-button command-button--quiet" id="add-matrix-shock-row" ${scenarioApplied ? "disabled" : ""}>+ Add Shock</button>
+          <button type="button" class="command-button command-button--primary" id="execute-shock-matrix" ${scenarioApplied ? "disabled" : ""}>Execute Shock Matrix</button>
+        </div>
       </div>
     `;
   }
@@ -1545,9 +1728,137 @@
         scenarioView?.causal_trace
       )}
 
+      ${renderPathSensitivityPanel()}
+
       <section class="summary-block">
         <h2>Distribution</h2>
         ${renderDistribution(summary.distribution)}
+      </section>
+    `;
+  }
+
+  function calculatePathSensitivityLocal(graph, sourceId, targetId) {
+    if (!graph || !graph.nodes || !graph.edges) return null;
+    const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+    const edgeMap = new Map(graph.edges.map((e) => [`${e.source}->${e.target}`, e]));
+
+    const paths = [];
+    function dfs(curr, path) {
+      if (path.length > 5) return;
+      if (curr === targetId) {
+        paths.push([...path]);
+        return;
+      }
+      graph.edges.forEach((e) => {
+        if (e.source === curr && !path.includes(e.target)) {
+          path.push(e.target);
+          dfs(e.target, path);
+          path.pop();
+        }
+      });
+    }
+    dfs(sourceId, [sourceId]);
+
+    if (!paths.length) {
+      return {
+        source_node_id: sourceId,
+        target_node_id: targetId,
+        paths: [],
+        dominant_path: null,
+        summary_explanation: `No active directed graph path found connecting ${sourceId} to ${targetId}.`
+      };
+    }
+
+    const pathDetails = paths.map((pathNodes) => {
+      let attenuation = 1.0;
+      let waveLatency = 0;
+      const mults = [];
+      const pathEdges = [];
+
+      for (let i = 0; i < pathNodes.length - 1; i++) {
+        const key = `${pathNodes[i]}->${pathNodes[i + 1]}`;
+        pathEdges.push(key);
+        const edge = edgeMap.get(key);
+        if (edge) {
+          const dirMult = edge.direction === "relief" ? -1.0 : 1.0;
+          const eMult = (edge.weight ?? 0.5) * (edge.confidence ?? 1.0) * DEFAULT_PROPAGATION_OPTIONS.sensitivity * dirMult;
+          attenuation *= eMult;
+          waveLatency += edge.delay ?? 0;
+          mults.push({ key, mult: eMult });
+        }
+      }
+
+      mults.sort((a, b) => Math.abs(a.mult) - Math.abs(b.mult));
+      const primaryBottleneck = mults[0]?.key ?? pathNodes[0];
+      const primaryAmplifier = mults[mults.length - 1]?.key ?? pathNodes[0];
+
+      const marginalSens = roundScore(attenuation * 1.5);
+      const pathLabel = pathNodes.map((id) => nodeMap.get(id)?.label ?? id).join(" -> ");
+
+      return {
+        path_nodes: pathNodes,
+        path_edges: pathEdges,
+        attenuation_factor: roundScore(attenuation),
+        marginal_sensitivity: marginalSens,
+        wave_latency: waveLatency,
+        primary_bottleneck: primaryBottleneck,
+        primary_amplifier: primaryAmplifier,
+        path_label: pathLabel
+      };
+    });
+
+    pathDetails.sort((a, b) => Math.abs(b.marginal_sensitivity) - Math.abs(a.marginal_sensitivity));
+    const dom = pathDetails[0];
+
+    return {
+      source_node_id: sourceId,
+      target_node_id: targetId,
+      paths: pathDetails,
+      dominant_path: dom,
+      summary_explanation: `Transmitting stress from ${sourceId} to ${targetId} via ${dom.path_label}. Marginal sensitivity is ${dom.marginal_sensitivity >= 0 ? "+" : ""}${dom.marginal_sensitivity.toFixed(2)} with latency of ${dom.wave_latency} wave(s).`
+    };
+  }
+
+  function renderPathSensitivityPanel() {
+    if (!activeGraph) return "";
+    const report = calculatePathSensitivityLocal(activeGraph, pathSensitivitySourceId, pathSensitivityTargetId);
+    const dom = report?.dominant_path;
+
+    return `
+      <section class="summary-block path-sensitivity-section" aria-label="Path Sensitivity Inspector">
+        <h2>Path Sensitivity Inspector</h2>
+        <div class="path-sensitivity-controls">
+          <label>
+            <span>Source</span>
+            <select id="sensitivity-source-select">
+              ${activeGraph.nodes.map((n) => `<option value="${n.id}" ${n.id === pathSensitivitySourceId ? "selected" : ""}>${n.label}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            <span>Target</span>
+            <select id="sensitivity-target-select">
+              ${activeGraph.nodes.map((n) => `<option value="${n.id}" ${n.id === pathSensitivityTargetId ? "selected" : ""}>${n.label}</option>`).join("")}
+            </select>
+          </label>
+        </div>
+        ${dom ? `
+          <p class="trace-note"><strong>${escapeHtml(report.summary_explanation)}</strong></p>
+          <div class="sensitivity-metric-grid">
+            <div class="sensitivity-metric-card">
+              <span>Attenuation Rate</span>
+              <strong>${(dom.attenuation_factor * 100).toFixed(1)}%</strong>
+            </div>
+            <div class="sensitivity-metric-card">
+              <span>Marginal Sensitivity</span>
+              <strong>${dom.marginal_sensitivity >= 0 ? "+" : ""}${dom.marginal_sensitivity.toFixed(2)}</strong>
+            </div>
+            <div class="sensitivity-metric-card">
+              <span>Wave Latency</span>
+              <strong>${dom.wave_latency} wave(s)</strong>
+            </div>
+          </div>
+          <p class="manual-inputs-note">Primary transmission bottleneck: <span class="bottleneck-badge">${escapeHtml(dom.primary_bottleneck)}</span></p>
+        ` : `<p class="trace-note">No active directed path connects these nodes.</p>`}
       </section>
     `;
   }
@@ -2788,6 +3099,55 @@
       manualInputs = window.EconomicMyceliumScenarioLibrary.cloneInputs(scenario.inputs).manual_inputs;
       if (lastRenderArgs) renderShell(...lastRenderArgs, false);
     });
+
+    document.querySelector("#add-matrix-shock-row")?.addEventListener("click", () => {
+      syncFormDraftsFromDom();
+      shockMatrixRows.push({ nodeId: "rates", magnitude: 0.50, waveDelay: 0, duration: 2 });
+      cockpitUiState.activeWorkspace = "scenario";
+      cockpitUiState.scenarioAccordion = "matrix";
+      rerenderCockpitNavigation("#add-matrix-shock-row");
+    });
+
+    document.querySelectorAll(".remove-matrix-shock-row[data-remove-row]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncFormDraftsFromDom();
+        const rowIndex = Number(btn.dataset.removeRow);
+        if (Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < shockMatrixRows.length) {
+          shockMatrixRows.splice(rowIndex, 1);
+        }
+        cockpitUiState.activeWorkspace = "scenario";
+        cockpitUiState.scenarioAccordion = "matrix";
+        rerenderCockpitNavigation("#add-matrix-shock-row");
+      });
+    });
+
+    document.querySelectorAll('[data-matrix-field="magnitude"]').forEach((input) => {
+      input.addEventListener("input", () => {
+        const rowIdx = input.dataset.row;
+        const valEl = document.querySelector(`[data-matrix-val="${rowIdx}"]`);
+        if (valEl) {
+          valEl.textContent = parseFloat(input.value).toFixed(2);
+        }
+      });
+    });
+
+    document.querySelector("#execute-shock-matrix")?.addEventListener("click", () => {
+      executeShockMatrix().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to execute shock matrix");
+      });
+    });
+
+    document.querySelector("#sensitivity-source-select")?.addEventListener("change", (e) => {
+      pathSensitivitySourceId = e.target.value;
+      cockpitUiState.activeWorkspace = "trace";
+      rerenderCockpitNavigation("#sensitivity-source-select");
+    });
+
+    document.querySelector("#sensitivity-target-select")?.addEventListener("change", (e) => {
+      pathSensitivityTargetId = e.target.value;
+      cockpitUiState.activeWorkspace = "trace";
+      rerenderCockpitNavigation("#sensitivity-target-select");
+    });
   }
 
   function bindRunHistoryControls() {
@@ -3030,6 +3390,37 @@
           ${node.evidence.map((item) => `<li>${item}</li>`).join("")}
         </ul>
       </section>
+
+      ${renderPathSensitivityInspectorCard(node.id)}
+    `;
+  }
+
+  function renderPathSensitivityInspectorCard(nodeId) {
+    if (!activeGraph) return "";
+    const report = calculatePathSensitivityLocal(activeGraph, "rates", nodeId);
+    if (!report || !report.dominant_path) return "";
+    const dom = report.dominant_path;
+    return `
+      <div class="path-sensitivity-panel" aria-label="Path Sensitivity Inspector Card">
+        <div class="path-sensitivity-title">
+          <span>Path Sensitivity (Rates to ${escapeHtml(nodeId)})</span>
+        </div>
+        <div class="sensitivity-metric-grid">
+          <div class="sensitivity-metric-card">
+            <span>Attenuation</span>
+            <strong>${(dom.attenuation_factor * 100).toFixed(1)}%</strong>
+          </div>
+          <div class="sensitivity-metric-card">
+            <span>Marginal Sens.</span>
+            <strong>${dom.marginal_sensitivity >= 0 ? "+" : ""}${dom.marginal_sensitivity.toFixed(2)}</strong>
+          </div>
+          <div class="sensitivity-metric-card">
+            <span>Wave Latency</span>
+            <strong>${dom.wave_latency} wave(s)</strong>
+          </div>
+        </div>
+        <p class="manual-inputs-note">Bottleneck: <span class="bottleneck-badge">${escapeHtml(dom.primary_bottleneck)}</span></p>
+      </div>
     `;
   }
 

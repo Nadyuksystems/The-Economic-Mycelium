@@ -20,6 +20,7 @@ from .contracts import (
     EventShock,
     EventFeedEntry,
     ManualScenarioInputs,
+    MatrixShockInput,
     PropagationOptions,
     ScenarioResult,
     ScenarioViewModel,
@@ -85,6 +86,42 @@ def _manual_scenario_event(inputs: ManualScenarioInputs) -> EconomicEvent:
     )
 
 
+def _matrix_scenario_event(shock_matrix: list[MatrixShockInput]) -> EconomicEvent:
+    shocks = [
+        EventShock(
+            nodeId=item.node_id,
+            shock=item.magnitude,
+            delay=item.wave_delay,
+            duration=item.duration,
+            note=(
+                f"Matrix shock applied to {item.node_id} (magnitude {item.magnitude:.2f}, "
+                f"delay wave {item.wave_delay + 1}, duration {item.duration})."
+            ),
+        )
+        for item in shock_matrix
+        if item.magnitude > 0
+    ]
+    node_ids = [item.node_id for item in shock_matrix if item.magnitude > 0]
+    label = "Compound shock matrix scenario"
+    summary = (
+        "Empty shock matrix."
+        if not node_ids
+        else "Compound shocks across: " + ", ".join(node_ids) + "."
+    )
+    return EconomicEvent(
+        id="matrix-scenario-v0",
+        label=label,
+        origin="shock_matrix",
+        summary=summary,
+        description=(
+            "A local, deterministic multi-shock scenario assembled from the "
+            "Interactive Shock Matrix Builder."
+        ),
+        shocks=shocks,
+        confidence=1,
+    )
+
+
 def _event_without_shocks(event: EconomicEvent) -> EconomicEvent:
     return event.model_copy(update={"shocks": []})
 
@@ -94,11 +131,16 @@ def run_scenario(
     event: EconomicEvent,
     options: PropagationOptions | None = None,
     manual_inputs: ManualScenarioInputs | None = None,
+    shock_matrix: list[MatrixShockInput] | None = None,
 ) -> ScenarioResult:
     resolved_options = options or PropagationOptions()
-    resolved_event = (
-        _manual_scenario_event(manual_inputs) if manual_inputs is not None else event
-    )
+    if shock_matrix is not None and len(shock_matrix) > 0:
+        resolved_event = _matrix_scenario_event(shock_matrix)
+    elif manual_inputs is not None:
+        resolved_event = _manual_scenario_event(manual_inputs)
+    else:
+        resolved_event = event
+
     propagation = run_stress_propagation(graph, resolved_event, resolved_options)
     counterfactual = run_stress_propagation(
         graph,

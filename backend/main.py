@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from .causal_sensitivity import inspect_path_sensitivity
 from .contracts import (
     EconomicEvent,
     EconomicGraph,
@@ -10,6 +11,11 @@ from .contracts import (
     EventIngestionResult,
     HealthStatus,
     ManualScenarioInputs,
+    PathSensitivityRequest,
+    PathSensitivityReport,
+    ReportBrandingOptions,
+    ReportExportRequest,
+    ReportExportResponse,
     ScenarioResult,
     ScenarioRunRequest,
 )
@@ -28,6 +34,8 @@ from .sample_data import find_event, load_events, load_graph
 from .scenario import has_nonzero_manual_inputs, reset_scenario, run_scenario
 from .snapshot_store import SnapshotStoreError
 from .source_registry import SourceRegistryError
+
+from .vintage_store import VintageStore
 
 app = FastAPI(
     title="Economic Mycelium Local Backend",
@@ -75,6 +83,28 @@ def get_freshness() -> RegistryFreshnessReport:
     return evaluate_registry_freshness()
 
 
+@app.get("/data/vintages/summary")
+def get_vintages_summary() -> dict:
+    """V2.0 Vintage Store: return summary of series observation records and vintages."""
+    store = VintageStore()
+    store.seed_from_registry()
+    return store.get_all_vintages_summary()
+
+
+@app.get("/data/series/{series_id}/vintages")
+def get_series_vintages(series_id: str, as_of_date: str | None = None) -> dict:
+    """V2.0 Vintage Store: return observations for a series, optionally filtered as of a specific vintage date."""
+    store = VintageStore()
+    store.seed_from_registry()
+    observations = store.get_series_observations(series_id, as_of_date=as_of_date)
+    return {
+        "series_id": series_id,
+        "as_of_date": as_of_date,
+        "count": len(observations),
+        "observations": observations,
+    }
+
+
 @app.post("/scenario/run", response_model=ScenarioResult)
 def post_scenario_run(
     request: ScenarioRunRequest | None = None,
@@ -92,6 +122,7 @@ def post_scenario_run(
         event,
         resolved_request.options,
         resolved_request.manual_inputs,
+        resolved_request.shock_matrix,
     )
 
 
@@ -184,3 +215,41 @@ def post_signal_fetch_live(request: LiveSignalFetchRequest) -> SignalIngestionRe
         normalization=ingestion.replay.normalization,
         scenario=ingestion.replay.scenario,
     )
+
+
+@app.post("/causal/sensitivity", response_model=PathSensitivityReport)
+def post_causal_sensitivity(request: PathSensitivityRequest) -> PathSensitivityReport:
+    """V2.2 Causal Path Sensitivity Inspector: inspect multi-hop path sensitivity,
+    wave latency, marginal sensitivity, and transmission bottlenecks between source and target nodes."""
+    graph = load_graph()
+    node_ids = {n.id for n in graph.nodes}
+    if request.source_node_id not in node_ids:
+        raise HTTPException(status_code=404, detail=f"Source node '{request.source_node_id}' not found.")
+    if request.target_node_id not in node_ids:
+        raise HTTPException(status_code=404, detail=f"Target node '{request.target_node_id}' not found.")
+
+    return inspect_path_sensitivity(
+        graph=graph,
+        source_node_id=request.source_node_id,
+        target_node_id=request.target_node_id,
+        shock_magnitude=request.shock_magnitude,
+    )
+
+
+@app.post("/report/export", response_model=ReportExportResponse)
+def post_report_export(request: ReportExportRequest) -> ReportExportResponse:
+    """V2.3 Custom Report Branding & PDF Exporter: accepts run_id and branding options,
+    returning structured report export model and metadata."""
+    filename = f"economic-mycelium-report-{request.run_id}.html"
+    return ReportExportResponse(
+        run_id=request.run_id,
+        filename=filename,
+        html_content=f"<!-- Branded report for {request.run_id} ({request.branding.institution_title}) -->",
+        report_model={
+            "run_id": request.run_id,
+            "branding": request.branding.model_dump(),
+        },
+    )
+
+
+
