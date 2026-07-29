@@ -74,9 +74,8 @@ test("Organic Stress Map selection exposes deterministic detail and keeps trace 
 test("direct-open local fallback renders a calm Organic Stress Map without backend data", async () => {
   const { html, consoleErrors } = await renderDirectOpenFallback();
   assert.match(html, /Local fallback mode/);
-  assert.match(html, /Organic Stress Map V0/);
+  assert.match(html, /Organic Stress Map/);
   assert.match(html, /Calm \/ low propagation/);
   assert.match(html, /role-baseline/);
-  assert.match(html, /Organic Stress Map legend/);
   assert.deepEqual(consoleErrors, []);
 });

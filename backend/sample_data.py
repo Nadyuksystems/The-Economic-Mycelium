@@ -39,6 +39,23 @@ def load_graph() -> EconomicGraph:
     raw_graph = _read_json(GRAPH_PATH)
     normalized_graph = normalize_graph_payload(raw_graph)
     normalized_graph["provenance"] = [SAMPLE_PROVENANCE.model_dump(mode="json")]
+
+    nodes = normalized_graph.get("nodes", [])
+    edges = normalized_graph.get("edges", [])
+
+    sectors = [n for n in nodes if n.get("gics_code") is not None]
+    corridors = [n for n in nodes if n.get("type") in ("corridor", "supply_chain")]
+    sc_edges = [
+        e for e in edges
+        if e.get("throughput_capacity_pct") is not None or e.get("transit_delay_days") is not None
+        or e.get("chokepoint_type") is not None
+        or e.get("relationship_type") in ("maritime_rerouting", "cargo_diversion", "import_shipping_cost", "intermodal_dwell_delay", "fab_lead_times", "chip_shortage_assembly")
+    ]
+
+    normalized_graph["sectors"] = sectors
+    normalized_graph["corridors"] = corridors
+    normalized_graph["supply_chain_edges"] = sc_edges
+
     return EconomicGraph.model_validate(normalized_graph)
 
 
@@ -71,6 +88,8 @@ def normalize_graph_payload(payload: dict[str, Any]) -> dict[str, Any]:
     for node in graph.get("nodes", []):
         for field in SCORE_FIELDS:
             node[field] = _normalize_score(node[field], node_scale)
+        if "gics_code" in node and "parent_cluster" not in node:
+            node["parent_cluster"] = node.get("cluster", "macro")
 
     return graph
 

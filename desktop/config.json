@@ -1,0 +1,11 @@
+{
+  "app_name": "Economic Mycelium",
+  "version": "0.0.1",
+  "environment": "desktop_native",
+  "port_backend": 8000,
+  "port_frontend": 5173,
+  "auto_start_backend": true,
+  "window_width": 1440,
+  "window_height": 900,
+  "telemetry_enabled": false
+}

@@ -181,7 +181,7 @@ test("cockpit shell renders the rail, map, inspector, and workspace dock", async
   assert.match(html, /id="selection-inspector"/);
   assert.match(html, /id="cockpit-workspace"/);
   assert.match(html, /id="inspector"/);
-  assert.match(html, /Organic Stress Map V0/);
+  assert.match(html, /Organic Stress Map/);
   assert.match(html, /Private macro stress research view/);
   assert.match(html, /Run Scenario/);
   assert.match(html, /Reset Baseline/);

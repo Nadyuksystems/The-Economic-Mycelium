@@ -116,8 +116,53 @@
     consumer: { x: 48, y: 56 },
     regional_banks: { x: 15, y: 34 },
     homebuilders: { x: 30, y: 78 },
-    market_sentiment: { x: 78, y: 76 }
+    market_sentiment: { x: 78, y: 76 },
+
+    // 24 GICS Industry Sectors
+    gics_software: { x: 14, y: 12 },
+    gics_hardware_semi: { x: 28, y: 8 },
+    gics_it_services: { x: 18, y: 8 },
+    gics_banks: { x: 32, y: 46 },
+    gics_insurance: { x: 44, y: 46 },
+    gics_capital_markets: { x: 35, y: 26 },
+    gics_oil_gas_exploration: { x: 88, y: 34 },
+    gics_oil_services: { x: 92, y: 46 },
+    gics_utilities: { x: 12, y: 24 },
+    gics_capital_goods: { x: 64, y: 64 },
+    gics_transportation: { x: 54, y: 82 },
+    gics_commercial_services: { x: 66, y: 82 },
+    gics_reits: { x: 12, y: 64 },
+    gics_real_estate_dev: { x: 26, y: 68 },
+    gics_consumer_staples: { x: 58, y: 14 },
+    gics_retail: { x: 70, y: 66 },
+    gics_automotive: { x: 62, y: 48 },
+    gics_leisure: { x: 82, y: 66 },
+    gics_pharma_biotech: { x: 84, y: 16 },
+    gics_health_equipment: { x: 88, y: 24 },
+    gics_metals_mining: { x: 78, y: 88 },
+    gics_chemicals: { x: 68, y: 88 },
+    gics_telecom: { x: 78, y: 14 },
+    gics_media: { x: 92, y: 14 },
+
+    // 6 Supply Chain & Shipping Corridors
+    choke_suez: { x: 12, y: 88 },
+    choke_panama: { x: 24, y: 88 },
+    choke_malacca: { x: 36, y: 88 },
+    freight_container_index: { x: 48, y: 88 },
+    port_congestion_la_lb: { x: 58, y: 88 },
+    semiconductor_supply_chain: { x: 88, y: 88 }
   };
+
+  let currentLodLevel = 2; // 0=Macro, 1=Sectoral, 2=Full Detail
+
+  function isNodeVisibleAtLod(node, lod) {
+    if (lod >= 2) return true;
+    const isCorridor = node.type === "corridor" || node.type === "supply_chain";
+    const isSector = node.type === "sector" || Boolean(node.gics_code);
+    if (lod === 0) return !isCorridor && !isSector;
+    if (lod === 1) return !isCorridor;
+    return true;
+  }
 
   const RUN_HISTORY_LIMIT = 20;
   const RUN_HISTORY_CHANGE_THRESHOLD = 0.005;
@@ -162,12 +207,29 @@
   let lastSignalFetchError = null;
   let selectedFixtureSignalIndex = 0;
   let liveSeriesIdInput = "FEDFUNDS";
+  let newsSynthesizerText = "";
+  let newsPromptStrategy = "general_macro";
+  let lastNewsSynthesis = null;
+  let isSynthesizingNews = false;
   let shockMatrixRows = [
     { nodeId: "rates", magnitude: 0.40, waveDelay: 0, duration: 2 },
     { nodeId: "energy", magnitude: 0.30, waveDelay: 2, duration: 3 }
   ];
   let pathSensitivitySourceId = "rates";
   let pathSensitivityTargetId = "housing";
+  let regionalSimRequest = { us_rate_shock_bps: 0, global_trade_shock_pct: 0, risk_off_sentiment: 0 };
+  let lastRegionalReport = null;
+  let isSimulatingRegional = false;
+  let lastAnomalyRadarReport = null;
+  let isScanningAnomalyRadar = false;
+  let monteCarloIterations = 500;
+  let monteCarloVariance = 0.15;
+  let lastMonteCarloReport = null;
+  let isRunningMonteCarlo = false;
+  let lastPluginReport = null;
+  let isReloadingPlugins = false;
+  let mapViewMode = "2D";
+  let hoverNodeId = null;
   let runHistory = [];
   let runCounter = 0;
   let baselineRunSnapshot = null;
@@ -1563,6 +1625,7 @@
         ${renderAccordion("laboratory", "Scenario Laboratory", renderScenarioLaboratory(scenarioApplied), cockpitUiState.scenarioAccordion === "laboratory")}
         ${renderAccordion("manual", "Manual inputs", renderManualInputControls(scenarioApplied), cockpitUiState.scenarioAccordion === "manual")}
         ${renderAccordion("matrix", "Shock Matrix Builder", renderShockMatrixBuilder(scenarioApplied), cockpitUiState.scenarioAccordion === "matrix")}
+        ${renderAccordion("montecarlo", "Monte Carlo Simulation", renderMonteCarloControl() + renderMonteCarloResultPanel(), cockpitUiState.scenarioAccordion === "montecarlo")}
       </div>
     `;
   }
@@ -1617,6 +1680,179 @@
     `;
   }
 
+  function runMonteCarloSimulationLocal(iterations = 500, variance = 0.15) {
+    if (!activeGraph) return null;
+
+    const baseInputs = { ...manualInputs };
+    const nodes = activeGraph.nodes || [];
+    const trialResults = {};
+    nodes.forEach((n) => { trialResults[n.id] = []; });
+
+    for (let i = 0; i < iterations; i++) {
+      const perturbedInputs = {};
+      Object.keys(baseInputs).forEach((k) => {
+        const baseVal = baseInputs[k] || 0;
+        const u1 = Math.max(0.0001, Math.random());
+        const u2 = Math.random();
+        const z0 = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+        const noise = z0 * (variance * Math.max(0.1, baseVal));
+        perturbedInputs[k] = Math.max(0.0, Math.min(1.0, baseVal + noise));
+      });
+
+      const trialEvent = hasManualInputs(perturbedInputs)
+        ? buildManualScenarioEvent(perturbedInputs)
+        : activeEvent;
+      const trialRes = runStressPropagation(activeGraph, trialEvent);
+      const trialNodes = trialRes.timeline[trialRes.timeline.length - 1].nodes;
+      Object.keys(trialNodes).forEach((nid) => {
+        if (nid in trialResults) {
+          trialResults[nid].push(trialNodes[nid].stress || 0);
+        }
+      });
+    }
+
+    const distributions = {};
+    Object.keys(trialResults).forEach((nid) => {
+      const scores = trialResults[nid].sort((a, b) => a - b);
+      const n = scores.length;
+      if (!n) return;
+
+      const getPercentile = (pct) => {
+        const k = (n - 1) * pct;
+        const f = Math.floor(k);
+        const c = Math.ceil(k);
+        if (f === c) return scores[f];
+        return scores[f] * (c - k) + scores[c] * (k - f);
+      };
+
+      const meanVal = scores.reduce((sum, x) => sum + x, 0) / n;
+      const medianVal = getPercentile(0.50);
+      const p05Val = getPercentile(0.05);
+      const p95Val = getPercentile(0.95);
+      const varianceVal = scores.reduce((sum, x) => sum + Math.pow(x - meanVal, 2), 0) / Math.max(1, n - 1);
+      const stdDev = Math.sqrt(varianceVal);
+      const var95 = Math.max(0.0, p95Val - medianVal);
+      const nodeObj = nodes.find((no) => no.id === nid);
+
+      distributions[nid] = {
+        node_id: nid,
+        node_name: nodeObj ? nodeObj.label : nid,
+        mean_stress: roundScore(meanVal),
+        median_stress: roundScore(medianVal),
+        p05_stress: roundScore(p05Val),
+        p95_stress: roundScore(p95Val),
+        std_dev: roundScore(stdDev),
+        var_95: roundScore(var95)
+      };
+    });
+
+    const sortedNodes = Object.keys(distributions).sort((a, b) => distributions[b].p95_stress - distributions[a].p95_stress);
+
+    return {
+      scenario_id: `mc-sim-${iterations}-iter`,
+      iterations_run: iterations,
+      confidence_level: 0.95,
+      node_distributions: distributions,
+      top_tail_risk_nodes: sortedNodes.slice(0, 5),
+      boundary_notice: "Private research view; Monte Carlo distributions are stochastic model approximations and do not constitute financial advice."
+    };
+  }
+
+  function renderMonteCarloControl() {
+    return `
+      <div class="mc-simulation-input" aria-label="Monte Carlo Simulator Controls">
+        <p class="manual-inputs-title">Monte Carlo Stochastic Suite <span>Confidence bands &amp; VaR</span></p>
+        <p class="manual-inputs-note">Executes N stochastic scenario trials by applying Gaussian perturbation noise around manual inputs to evaluate P5, P50, and P95 confidence bands.</p>
+        
+        <div style="display: grid; gap: 10px; margin-top: 10px;">
+          <label style="display: flex; justify-content: space-between; align-items: center;">
+            <span>Iterations (N): <strong id="mc-iterations-val">${monteCarloIterations}</strong></span>
+            <input type="range" id="mc-iterations-slider" min="100" max="1000" step="50" value="${monteCarloIterations}" style="width: 50%;" />
+          </label>
+          <label style="display: flex; justify-content: space-between; align-items: center;">
+            <span>Shock Variance (&sigma;): <strong id="mc-variance-val">${(monteCarloVariance * 100).toFixed(0)}%</strong></span>
+            <input type="range" id="mc-variance-slider" min="0.05" max="0.30" step="0.01" value="${monteCarloVariance}" style="width: 50%;" />
+          </label>
+          <button class="command-button command-button--primary" id="run-monte-carlo-btn" type="button" ${isRunningMonteCarlo ? "disabled" : ""}>
+            ${isRunningMonteCarlo ? "Executing Trials..." : "Execute Monte Carlo Run"}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMonteCarloResultPanel() {
+    const report = lastMonteCarloReport || runMonteCarloSimulationLocal(100, 0.15);
+    if (!report || !report.node_distributions) return "";
+
+    const dists = report.node_distributions;
+    const topTail = report.top_tail_risk_nodes || [];
+
+    return `
+      <section class="summary-block mc-simulation-panel" aria-label="Monte Carlo Results" style="margin-top: 10px;">
+        <div class="fragility-score-header">
+          <div>
+            <h2>Monte Carlo Confidence Bands</h2>
+            <span class="trace-note">${report.iterations_run} stochastic trials executed &middot; 95% confidence interval</span>
+          </div>
+          <span class="status-chip status-chip--mode">P5 / P50 / P95</span>
+        </div>
+
+        <h3 style="margin-top: 10px; font-size: 0.8rem;">Top Tail Risk Nodes (95th Percentile)</h3>
+        <div class="sovereign-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin-top: 6px;">
+          ${topTail.map((nid) => {
+            const d = dists[nid];
+            if (!d) return "";
+            return `
+              <div class="sovereign-card">
+                <div class="sovereign-card-header">
+                  <span class="sovereign-card-title">${escapeHtml(d.node_name)}</span>
+                </div>
+                <div class="metric-stack">
+                  <div class="metric-row"><span>P50 (Median)</span><strong>${formatStress(d.median_stress)}</strong></div>
+                  <div class="metric-row"><span>P95 (Tail Risk)</span><strong>${formatStress(d.p95_stress)}</strong></div>
+                  <div class="metric-row"><span>VaR (95%)</span><strong>+${formatStress(d.var_95)}</strong></div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+
+        <h3 style="margin-top: 12px; font-size: 0.8rem;">Full Node Distribution Ranges</h3>
+        <div style="overflow-x: auto; margin-top: 6px;">
+          <table class="trade-spillover-table mc-percentile-table">
+            <thead>
+              <tr>
+                <th>Node Name</th>
+                <th>P05 (Low)</th>
+                <th>P50 (Median)</th>
+                <th>P95 (Tail)</th>
+                <th>Std Dev</th>
+                <th>Visual Range (P05 &rarr; P95)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${Object.values(dists).map((d) => `
+                <tr>
+                  <td><strong>${escapeHtml(d.node_name)}</strong></td>
+                  <td>${formatStress(d.p05_stress)}</td>
+                  <td><strong>${formatStress(d.median_stress)}</strong></td>
+                  <td><span class="distress-badge fragility-elevated">${formatStress(d.p95_stress)}</span></td>
+                  <td>${d.std_dev.toFixed(3)}</td>
+                  <td style="min-width: 140px;">
+                    <div class="mc-percentile-bar" style="position: relative; width: 100%; height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
+                      <div class="mc-range-fill" style="position: absolute; left: ${Math.min(100, d.p05_stress * 100).toFixed(1)}%; width: ${Math.max(2, (d.p95_stress - d.p05_stress) * 100).toFixed(1)}%; height: 100%; background: linear-gradient(90deg, #10b981, #f59e0b, #ef4444);"></div>
+                    </div>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
   function renderFreshnessTable() {
     const defaultMaxAgeMap = {
       FEDFUNDS: 45, DCOILWTICO: 7, MORTGAGE30US: 14, T10Y2Y: 7,
@@ -1657,6 +1893,10 @@
         <button type="button" class="workspace-subtab" data-ingest-tab="event" role="tab" aria-selected="${activeTab === "event"}">Event</button>
         <button type="button" class="workspace-subtab" data-ingest-tab="signal" role="tab" aria-selected="${activeTab === "signal"}">External Signal</button>
         <button type="button" class="workspace-subtab" data-ingest-tab="freshness" role="tab" aria-selected="${activeTab === "freshness"}">Freshness SLA</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="synthesizer" role="tab" aria-selected="${activeTab === "synthesizer"}">LLM News Synthesizer</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="contagion" role="tab" aria-selected="${activeTab === "contagion"}">Regional Contagion</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="radar" role="tab" aria-selected="${activeTab === "radar"}">Anomaly Radar</button>
+        <button type="button" class="workspace-subtab" data-ingest-tab="plugins" role="tab" aria-selected="${activeTab === "plugins"}">Plugin Manager</button>
       </div>
       <div class="workspace-subtab-panel" data-ingest-panel="event" ${activeTab === "event" ? "" : "hidden"}>
         ${renderEventInputControl()}
@@ -1668,6 +1908,22 @@
       </div>
       <div class="workspace-subtab-panel" data-ingest-panel="freshness" ${activeTab === "freshness" ? "" : "hidden"}>
         ${renderFreshnessTable()}
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="synthesizer" ${activeTab === "synthesizer" ? "" : "hidden"}>
+        ${renderLlmSynthesizerControl()}
+        ${renderLlmSynthesizerResultPanel()}
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="contagion" ${activeTab === "contagion" ? "" : "hidden"}>
+        ${renderRegionalContagionControl()}
+        ${renderRegionalContagionResultPanel()}
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="radar" ${activeTab === "radar" ? "" : "hidden"}>
+        ${renderAnomalyRadarControl()}
+        ${renderAnomalyRadarResultPanel()}
+      </div>
+      <div class="workspace-subtab-panel" data-ingest-panel="plugins" ${activeTab === "plugins" ? "" : "hidden"}>
+        ${renderPluginControl()}
+        ${renderPluginResultPanel()}
       </div>
     `;
   }
@@ -1892,6 +2148,13 @@
   }
 
   function renderCommandRail(scenarioApplied, stateLabel) {
+    const radarReport = lastAnomalyRadarReport || evaluateAnomalyRadarLocal();
+    const alertCount = radarReport.active_alerts?.length ?? 0;
+    const radarLabel = alertCount > 0 ? `⚠️ ${alertCount} Anomaly Alert${alertCount === 1 ? "" : "s"}` : "🟢 Radar Calm";
+    const radarClass = alertCount > 0 ? "status-chip--radar-alert" : "status-chip--mode";
+    const pluginReport = lastPluginReport || evaluatePluginsLocal();
+    const activePluginsCount = pluginReport.active_plugins?.length ?? 0;
+
     return `
       <nav class="cockpit-rail" aria-label="Command rail">
         <div class="rail-identity">
@@ -1902,6 +2165,9 @@
         <div class="rail-status" aria-label="Runtime and scenario state">
           <span class="status-chip status-chip--mode">${getRuntimeModeLabel()}</span>
           <span class="status-chip status-chip--mode" id="freshness-status-chip">🟢 12/12 Fresh</span>
+          <span class="status-chip ${radarClass}" id="anomaly-radar-chip">${radarLabel}</span>
+          <span class="status-chip status-chip--plugin" id="plugin-status-chip">🔌 ${activePluginsCount} Plugin${activePluginsCount === 1 ? "" : "s"}</span>
+          <span class="status-chip status-chip--desktop" id="desktop-status-chip">🖥️ Desktop Native</span>
           <span class="status-chip status-chip--stress">${stateLabel}</span>
         </div>
         <div class="rail-commands">
@@ -1928,31 +2194,57 @@
   }
 
   function renderMapWorkspace(baselineGraph, event, stateLabel, currentStep, organicMap, changedSinceSelectedIds) {
+    const visibleNodes = currentStep.nodes.filter((node) => isNodeVisibleAtLod(node, currentLodLevel));
+    const visibleNodeIds = new Set(visibleNodes.map((n) => n.id));
+
     return `
       <header class="map-header cockpit-command-bar">
         <div>
           <p class="eyebrow">${stateLabel} Research View</p>
           <h2>${event.summary}</h2>
         </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <div class="lod-control-bar" aria-label="Level of Detail controls">
+            <button type="button" class="lod-btn${currentLodLevel === 0 ? " active" : ""}" data-lod-level="0">LOD 0: Macro</button>
+            <button type="button" class="lod-btn${currentLodLevel === 1 ? " active" : ""}" data-lod-level="1">LOD 1: Sectoral</button>
+            <button type="button" class="lod-btn${currentLodLevel === 2 ? " active" : ""}" data-lod-level="2">LOD 2: Full</button>
+          </div>
+          <div class="map-view-toggle" aria-label="Spatial view mode">
+            <button type="button" class="view-toggle-btn${mapViewMode === "2D" ? " active" : ""}" id="view-mode-2d-btn">2D View</button>
+            <button type="button" class="view-toggle-btn${mapViewMode === "3D" ? " active" : ""}" id="view-mode-3d-btn">3D Spatial View</button>
+          </div>
+        </div>
         <div class="mode-chip">${getRuntimeModeLabel()}</div>
       </header>
       <section class="graph-canvas organic-stress-map cockpit-map" aria-label="Organic stress map">
-        <div class="organic-map-heading">
-          <span>Organic Stress Map V0</span>
-          <span>${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
-        </div>
-        ${renderOrganicRegions(currentStep.nodes, organicMap)}
-        ${renderEdges(baselineGraph, currentStep, organicMap)}
-        <div class="node-layer">
-          ${currentStep.nodes.map((node) => renderNodeButton(node, organicMap, changedSinceSelectedIds)).join("")}
-        </div>
-        <div class="organic-map-legend" aria-label="Organic Stress Map legend">
-          <span><i class="legend-root"></i>Root shock</span>
-          <span><i class="legend-direct"></i>Direct impact</span>
-          <span><i class="legend-downstream"></i>Downstream</span>
-          <span><i class="legend-calm"></i>Calm / unaffected</span>
-        </div>
-        <div class="map-tooltip" id="map-tooltip" role="status">Hover or select a stress body or tendril for deterministic trace detail.</div>
+        ${mapViewMode === "3D" ? `
+          <canvas id="mycelium-3d-canvas" aria-label="3D WebGL Mycelium Spatial Map"></canvas>
+        ` : `
+          <div class="sector-watermark" style="top: 8%; left: 6%;">Financials Sector</div>
+          <div class="sector-watermark" style="top: 8%; left: 45%;">Technology &amp; Consulting</div>
+          <div class="sector-watermark" style="top: 42%; left: 6%;">Housing &amp; Real Estate</div>
+          <div class="sector-watermark" style="top: 75%; left: 38%;">Supply Chain &amp; Logistics</div>
+          <div class="sector-watermark" style="top: 25%; right: 8%;">Energy &amp; Commodities</div>
+          <div class="sector-watermark" style="top: 16%; left: 28%;">Macro Core</div>
+
+          <div class="organic-map-heading">
+            <span>Organic Stress Map (LOD ${currentLodLevel})</span>
+            <span>${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
+          </div>
+          ${renderOrganicRegions(visibleNodes, organicMap)}
+          ${renderEdges(baselineGraph, currentStep, organicMap, visibleNodeIds)}
+          <div class="node-layer">
+            ${visibleNodes.map((node) => renderNodeButton(node, organicMap, changedSinceSelectedIds)).join("")}
+          </div>
+          <div class="organic-map-legend" aria-label="Organic Stress Map legend">
+            <span><i class="legend-root"></i>Root shock</span>
+            <span><i class="legend-direct"></i>Direct impact</span>
+            <span><i class="legend-downstream"></i>Downstream</span>
+            <span><i class="legend-calm"></i>Calm / unaffected</span>
+          </div>
+          <div id="node-hover-popover" role="tooltip"></div>
+          <div class="map-tooltip" id="map-tooltip" role="status">Hover or select a stress body or tendril for deterministic trace detail.</div>
+        `}
       </section>
     `;
   }
@@ -2148,6 +2440,16 @@
     bindCommandRail();
     bindWorkspaceDock();
     bindRunHistoryControls();
+    bindViewModeToggles();
+    bindHoverPopover(currentStep.nodes, organicMap);
+
+    if (mapViewMode === "3D") {
+      const canvas = document.querySelector("#mycelium-3d-canvas");
+      if (canvas) {
+        init3DMyceliumVisualizer(canvas, currentStep.nodes, baselineGraph.edges, organicMap);
+      }
+    }
+
     bindNodeSelection(
       baselineStep.nodes,
       currentStep.nodes,
@@ -2166,6 +2468,148 @@
       scenarioView,
       organicMap
     );
+  }
+
+  function bindViewModeToggles() {
+    document.querySelector("#view-mode-2d-btn")?.addEventListener("click", () => {
+      if (mapViewMode === "2D") return;
+      mapViewMode = "2D";
+      rerenderCockpitNavigation("#view-mode-2d-btn");
+    });
+
+    document.querySelector("#view-mode-3d-btn")?.addEventListener("click", () => {
+      if (mapViewMode === "3D") return;
+      mapViewMode = "3D";
+      rerenderCockpitNavigation("#view-mode-3d-btn");
+    });
+  }
+
+  function bindHoverPopover(nodes, organicMap) {
+    const popover = document.querySelector("#node-hover-popover");
+    if (!popover) return;
+
+    document.querySelectorAll(".node-button").forEach((btn) => {
+      const nodeId = btn.dataset.nodeId;
+      if (!nodeId) return;
+
+      btn.addEventListener("mouseenter", () => {
+        const node = nodes.find((n) => n.id === nodeId);
+        if (!node) return;
+
+        const mapNode = organicMap?.nodes?.get(nodeId);
+        const roleLabel = mapNode ? titleCase(mapNode.role) : "Node";
+        const stressBand = getStressBand(node.stress);
+
+        popover.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <strong style="color:#ffffff; font-size:0.85rem;">${escapeHtml(node.label || node.id)}</strong>
+            <span class="distress-badge ${getStressBandClass(stressBand)}">${escapeHtml(stressBand)}</span>
+          </div>
+          <p class="manual-inputs-note" style="margin:2px 0 4px 0;">Cluster: <strong>${escapeHtml(node.cluster || "macro")}</strong> &middot; Role: ${escapeHtml(roleLabel)}</p>
+          <div style="font-size:0.8rem; color:#cbd5e1;">Stress Score: <strong style="color:#ffffff;">${formatStress(node.stress)}</strong></div>
+          ${node.description ? `<p class="manual-inputs-note" style="margin-top:4px; font-size:0.72rem;">${escapeHtml(node.description)}</p>` : ""}
+        `;
+
+        const rect = btn.getBoundingClientRect();
+        const containerRect = document.querySelector(".cockpit-map")?.getBoundingClientRect() || { left: 0, top: 0 };
+        popover.style.left = `${Math.max(10, rect.left - containerRect.left + rect.width / 2 - 120)}px`;
+        popover.style.top = `${Math.max(10, rect.top - containerRect.top - 80)}px`;
+        popover.classList.add("visible");
+      });
+
+      btn.addEventListener("mouseleave", () => {
+        popover.classList.remove("visible");
+      });
+    });
+  }
+
+  function getStressBandClass(band) {
+    if (band === "extreme" || band === "high") return "fragility-distress";
+    if (band === "elevated") return "fragility-elevated";
+    return "fragility-safe";
+  }
+
+  function init3DMyceliumVisualizer(canvas, nodes, edges, organicMap) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const width = (canvas.width = canvas.parentElement?.clientWidth || 800);
+    const height = (canvas.height = canvas.parentElement?.clientHeight || 500);
+
+    const nodeCoords = {};
+    const clusterAngles = {
+      monetary: 0,
+      financials: Math.PI * 0.35,
+      housing: Math.PI * 0.75,
+      technology: Math.PI * 1.15,
+      supply_chain: Math.PI * 1.55,
+      energy: Math.PI * 1.85
+    };
+
+    nodes.forEach((n, idx) => {
+      const angle = (clusterAngles[n.cluster] || idx * 0.3) + idx * 0.12;
+      const radius = 110 + (idx % 4) * 45;
+      nodeCoords[n.id] = {
+        x: width / 2 + Math.cos(angle) * radius,
+        y: height / 2 + Math.sin(angle) * (radius * 0.6),
+        node: n
+      };
+    });
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Ambient grid
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x < width; x += 50) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+    }
+    for (let y = 0; y < height; y += 50) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    // Edge tendrils
+    edges.forEach((edge) => {
+      const src = nodeCoords[edge.source];
+      const tgt = nodeCoords[edge.target];
+      if (!src || !tgt) return;
+
+      const isTraced = organicMap?.edges?.get(`${edge.source}->${edge.target}`)?.role === "traced";
+      ctx.strokeStyle = isTraced ? "rgba(245, 158, 11, 0.75)" : "rgba(255, 255, 255, 0.12)";
+      ctx.lineWidth = isTraced ? 2.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(src.x, src.y);
+      ctx.lineTo(tgt.x, tgt.y);
+      ctx.stroke();
+    });
+
+    // 3D Spheres
+    Object.values(nodeCoords).forEach(({ x, y, node }) => {
+      const stress = node.stress || 0;
+      const color = stress >= 0.66 ? "#ef4444" : stress >= 0.46 ? "#f59e0b" : "#10b981";
+
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(x, y, 12 + stress * 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 1.0;
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(node.label || node.id, x + 9, y + 3);
+    });
   }
 
   function getRuntimeModeLabel() {
@@ -2319,6 +2763,501 @@
             ? `<p class="trace-note">${escapeHtml(UNMAPPED_SIGNAL_NOTICE)} (series_id: ${escapeHtml(normalization.unmapped_series_id ?? "")})</p>`
             : ""
         }
+      </section>
+    `;
+  }
+
+  const KEYWORD_NODE_MAP_LOCAL = [
+    { keywords: ["rate", "rates", "fed", "fomc", "yield", "tightening", "hike", "interest"], nodeId: "rates", label: "Rates", baseMag: 0.60, sentiment: "HAWKISH" },
+    { keywords: ["inflation", "cpi", "ppi", "price index", "cost of living"], nodeId: "inflation", label: "Inflation", baseMag: 0.55, sentiment: "HAWKISH" },
+    { keywords: ["credit", "spread", "default", "yield curve", "banking", "deposit"], nodeId: "credit", label: "Credit", baseMag: 0.50, sentiment: "RISK_OFF" },
+    { keywords: ["oil", "gas", "energy", "petroleum", "crude", "opec"], nodeId: "energy", label: "Energy", baseMag: 0.65, sentiment: "SUPPLY_CRUNCH" },
+    { keywords: ["port", "strike", "shipping", "freight", "suez", "panama", "container"], nodeId: "freight_container_index", label: "Freight Container Index", baseMag: 0.70, sentiment: "SUPPLY_CRUNCH" },
+    { keywords: ["housing", "home", "mortgage", "construction", "real estate", "reit"], nodeId: "housing", label: "Housing", baseMag: 0.45, sentiment: "RISK_OFF" },
+    { keywords: ["chip", "semiconductor", "wafer", "fab", "foundry", "supply chain"], nodeId: "semiconductor_supply_chain", label: "Semiconductor Supply Chain", baseMag: 0.75, sentiment: "SUPPLY_CRUNCH" },
+    { keywords: ["job", "labor", "unemployment", "wage", "payroll"], nodeId: "labor", label: "Labor", baseMag: 0.40, sentiment: "NEUTRAL" },
+    { keywords: ["war", "conflict", "sanction", "geopolitical", "risk off", "vix"], nodeId: "market_sentiment", label: "Market Sentiment", baseMag: 0.65, sentiment: "RISK_OFF" }
+  ];
+
+  function synthesizeNewsLocal(text, strategy = "general_macro") {
+    const textLower = String(text || "").toLowerCase();
+    const words = new Set(textLower.replace(/[,.]/g, " ").split(/\s+/));
+
+    const shocks = [];
+    let sentiment = "NEUTRAL";
+    const entities = [];
+
+    KEYWORD_NODE_MAP_LOCAL.forEach((rule) => {
+      const hits = rule.keywords.filter((kw) => words.has(kw));
+      if (hits.length) {
+        shocks.push({
+          node_id: rule.nodeId,
+          node_label: rule.label,
+          shock_magnitude: rule.baseMag,
+          wave_delay: shocks.length === 0 ? 0 : 1,
+          duration: 2,
+          reasoning: `Matched macro key terms: [${hits.join(", ")}]`
+        });
+        entities.push(...hits);
+        sentiment = rule.sentiment;
+      }
+    });
+
+    if (!shocks.length) {
+      shocks.push({
+        node_id: "market_sentiment",
+        node_label: "Market Sentiment",
+        shock_magnitude: 0.30,
+        wave_delay: 0,
+        duration: 2,
+        reasoning: "General macro baseline shock"
+      });
+    }
+
+    const confidence = Math.min(0.90, 0.40 + 0.15 * shocks.length);
+    const strategyName = titleCase(strategy.replace(/_/g, " "));
+
+    return {
+      headline: `Synthesized ${strategyName}`,
+      summary: `Parsed text with ${shocks.length} shock vector(s) identified across graph nodes.`,
+      overall_sentiment: sentiment,
+      confidence,
+      extracted_shocks: shocks,
+      extracted_entities: [...new Set(entities)],
+      is_local_llm: false,
+      boundary_notice: "Private research tool; LLM extractions are stylized interpretations and do not constitute investment advice."
+    };
+  }
+
+  function renderLlmSynthesizerControl() {
+    const isLive = activeRuntimeMode === BACKEND_MODE;
+    return `
+      <div class="news-synthesizer-input" aria-label="Local LLM News Synthesizer">
+        <p class="manual-inputs-title">LLM News Synthesizer <span>100% offline local AI or fallback</span></p>
+        <label for="news-text-input">Raw Macro News / Speech / Report Text</label>
+        <textarea id="news-text-input" rows="4" placeholder="Paste unstructured news, FOMC statement, or earnings call transcript here...">${escapeHtml(newsSynthesizerText)}</textarea>
+
+        <div class="news-synthesizer-controls" style="margin-top: 8px;">
+          <label>
+            <span>Prompt Strategy</span>
+            <select id="news-prompt-strategy">
+              <option value="general_macro" ${newsPromptStrategy === "general_macro" ? "selected" : ""}>General Macro Report</option>
+              <option value="fomc_statement" ${newsPromptStrategy === "fomc_statement" ? "selected" : ""}>FOMC Central Bank Statement</option>
+              <option value="earnings_call" ${newsPromptStrategy === "earnings_call" ? "selected" : ""}>Corporate Earnings Call</option>
+              <option value="geopolitical_news" ${newsPromptStrategy === "geopolitical_news" ? "selected" : ""}>Geopolitical News</option>
+              <option value="supply_chain_report" ${newsPromptStrategy === "supply_chain_report" ? "selected" : ""}>Supply Chain / Freight Report</option>
+            </select>
+          </label>
+          <button class="command-button command-button--primary" id="synthesize-news-btn" type="button" ${isSynthesizingNews ? "disabled" : ""} style="margin-top: 6px;">
+            ${isSynthesizingNews ? "Synthesizing..." : "Synthesize Macro Text"}
+          </button>
+        </div>
+        <p class="manual-inputs-note">
+          ${isLive ? "Uses local Ollama endpoint (http://localhost:11434) if active, or falls back to local deterministic keyword extraction rules." : "Local fallback mode: runs deterministic NLP keyword extraction across all 42 macro, sector, and shipping nodes."}
+        </p>
+      </div>
+    `;
+  }
+
+  function renderLlmSynthesizerResultPanel() {
+    if (!lastNewsSynthesis) return "";
+    const syn = lastNewsSynthesis;
+    const shocks = syn.extracted_shocks ?? [];
+    const sentimentClass = syn.overall_sentiment === "HAWKISH" || syn.overall_sentiment === "RISK_OFF" || syn.overall_sentiment === "SUPPLY_CRUNCH" ? "fragility-distress" : "fragility-safe";
+
+    return `
+      <section class="summary-block news-synthesis-result-panel" aria-label="News synthesis results" style="margin-top: 10px;">
+        <div class="fragility-score-header">
+          <div>
+            <h2>${escapeHtml(syn.headline)}</h2>
+            <span class="trace-note">${syn.is_local_llm ? "🤖 Local LLM Engine" : "⚡ Local Fallback Engine"}</span>
+          </div>
+          <span class="distress-badge ${sentimentClass}">${escapeHtml(syn.overall_sentiment)}</span>
+        </div>
+        <p class="node-description">${escapeHtml(syn.summary)}</p>
+
+        <div class="trace-counts" style="margin-top: 8px;">
+          <span>Confidence ${formatStress(syn.confidence)}</span>
+          <span>${shocks.length} shock vector(s)</span>
+        </div>
+
+        ${shocks.length ? `
+          <div class="event-mapping-shocks" style="margin-top: 10px;">
+            ${shocks.map((s) => `
+              <div class="synthesized-shock-chip" style="margin-bottom: 6px; padding: 6px; border: 1px solid rgba(255,255,255,0.1); border-radius: 4px;">
+                <strong>${escapeHtml(s.node_label)} (${escapeHtml(s.node_id)})</strong>: +${formatStress(s.shock_magnitude)} (Wave ${s.wave_delay}, Dur ${s.duration}w)
+                <p class="manual-inputs-note">${escapeHtml(s.reasoning)}</p>
+              </div>
+            `).join("")}
+          </div>
+          <button class="command-button" id="apply-synthesized-shocks" type="button" style="margin-top: 10px;">Apply Synthesized Shock Matrix</button>
+        ` : ""}
+      </section>
+    `;
+  }
+
+  const REGIONAL_NODES_LOCAL = {
+    reg_us: { id: "reg_us", name: "United States", currency_code: "USD", base_sovereign_yield_bps: 420.0, fx_peg_type: "FLOATING", trade_openness_pct: 27.5, lambda_fx: 0.0, beta_sentiment: 0.2, gamma_spread: 2.0, theta_export: 1.5 },
+    reg_eu: { id: "reg_eu", name: "Eurozone", currency_code: "EUR", base_sovereign_yield_bps: 240.0, fx_peg_type: "FLOATING", trade_openness_pct: 52.0, lambda_fx: 0.8, beta_sentiment: 0.5, gamma_spread: 4.5, theta_export: 2.5 },
+    reg_cn: { id: "reg_cn", name: "China", currency_code: "CNY", base_sovereign_yield_bps: 220.0, fx_peg_type: "MANAGED_FLOAT", trade_openness_pct: 38.0, lambda_fx: 0.4, beta_sentiment: 0.6, gamma_spread: 3.0, theta_export: 3.5 },
+    reg_jp: { id: "reg_jp", name: "Japan", currency_code: "JPY", base_sovereign_yield_bps: 110.0, fx_peg_type: "FLOATING", trade_openness_pct: 31.0, lambda_fx: 1.2, beta_sentiment: 0.4, gamma_spread: 2.5, theta_export: 2.0 },
+    reg_uk: { id: "reg_uk", name: "United Kingdom", currency_code: "GBP", base_sovereign_yield_bps: 410.0, fx_peg_type: "FLOATING", trade_openness_pct: 64.0, lambda_fx: 0.9, beta_sentiment: 0.5, gamma_spread: 5.0, theta_export: 2.8 },
+    reg_em: { id: "reg_em", name: "Emerging Markets", currency_code: "EMFX", base_sovereign_yield_bps: 680.0, fx_peg_type: "MANAGED_FLOAT", trade_openness_pct: 58.0, lambda_fx: 1.8, beta_sentiment: 0.9, gamma_spread: 8.5, theta_export: 4.2 }
+  };
+
+  const TRADE_SPILLOVER_MATRIX_LOCAL = {
+    reg_us: { reg_eu: 0.18, reg_cn: 0.22, reg_jp: 0.12, reg_uk: 0.08, reg_em: 0.25 },
+    reg_eu: { reg_us: 0.22, reg_cn: 0.25, reg_jp: 0.08, reg_uk: 0.15, reg_em: 0.20 },
+    reg_cn: { reg_us: 0.28, reg_eu: 0.24, reg_jp: 0.14, reg_uk: 0.06, reg_em: 0.22 },
+    reg_jp: { reg_us: 0.26, reg_eu: 0.14, reg_cn: 0.28, reg_uk: 0.04, reg_em: 0.20 },
+    reg_uk: { reg_us: 0.20, reg_eu: 0.42, reg_cn: 0.10, reg_jp: 0.05, reg_em: 0.15 },
+    reg_em: { reg_us: 0.32, reg_eu: 0.22, reg_cn: 0.28, reg_jp: 0.10, reg_uk: 0.05 }
+  };
+
+  function simulateRegionalContagionLocal(req = null, activeStress = 0.0) {
+    const usRateShock = Math.max(req?.us_rate_shock_bps ?? 0, activeStress * 300.0);
+    const tradeShock = Math.max(req?.global_trade_shock_pct ?? 0, activeStress * 40.0);
+    const sentiment = Math.max(req?.risk_off_sentiment ?? 0, activeStress);
+
+    const metricsMap = {};
+    const stressScores = [];
+
+    Object.entries(REGIONAL_NODES_LOCAL).forEach(([regId, info]) => {
+      const openness = info.trade_openness_pct;
+      const tradeSpilloverSum = Object.keys(REGIONAL_NODES_LOCAL)
+        .filter((id) => id !== regId)
+        .reduce((sum, otherId) => sum + (TRADE_SPILLOVER_MATRIX_LOCAL[otherId]?.[regId] ?? 0.0), 0.0);
+
+      const tradeContraction = Math.min(100.0, roundScore(tradeShock * (openness / 50.0) + tradeSpilloverSum * sentiment * 25.0));
+      const fxVol = Math.min(50.0, roundScore(info.lambda_fx * (usRateShock / 100.0) + info.beta_sentiment * sentiment * 15.0 + tradeContraction * 0.15));
+      const spreadWidening = Math.min(2000.0, roundScore(info.gamma_spread * fxVol * 12.0 + info.theta_export * tradeContraction * 8.0 + sentiment * 150.0));
+      const totalSpread = roundScore(info.base_sovereign_yield_bps + spreadWidening);
+
+      const rawScore = 0.40 * (tradeContraction / 50.0) + 0.35 * (spreadWidening / 500.0) + 0.25 * (fxVol / 25.0);
+      const score = roundScore(Math.max(0.0, Math.min(1.0, rawScore)));
+      stressScores.push(score);
+
+      let riskLevel = "CALM";
+      if (score >= 0.75) riskLevel = "SOVEREIGN_CRISIS";
+      else if (score >= 0.50) riskLevel = "HIGH_CONTAGION";
+      else if (score >= 0.25) riskLevel = "MODERATE_SPILLOVER";
+
+      metricsMap[regId] = {
+        region_id: regId,
+        region_name: info.name,
+        sovereign_spread_bps: totalSpread,
+        fx_volatility_pct: fxVol,
+        trade_contraction_pct: tradeContraction,
+        contagion_stress_score: score,
+        risk_level: riskLevel
+      };
+    });
+
+    const csi = stressScores.length ? roundScore(stressScores.reduce((a, b) => a + b, 0) / stressScores.length) : 0.0;
+    const sorted = Object.keys(metricsMap).sort((a, b) => metricsMap[b].contagion_stress_score - metricsMap[a].contagion_stress_score);
+    const topVulnerable = sorted.filter((r) => metricsMap[r].contagion_stress_score > 0.3).slice(0, 3);
+
+    return {
+      scenario_id: "v3.3-regional-contagion-sim",
+      contagion_spillover_index: csi,
+      regional_metrics: metricsMap,
+      top_vulnerable_regions: topVulnerable.length ? topVulnerable : [sorted[0]],
+      trade_spillover_matrix: TRADE_SPILLOVER_MATRIX_LOCAL,
+      boundary_notice: "Private research view; cross-border simulations are stylized models for macro research and do not constitute investment or financial advice."
+    };
+  }
+
+  function renderRegionalContagionControl() {
+    return `
+      <div class="regional-contagion-input" aria-label="Regional Contagion Simulator">
+        <p class="manual-inputs-title">Regional Contagion Simulator <span>Cross-border sovereign &amp; trade spillover</span></p>
+        <div class="regional-contagion-controls" style="margin-top: 8px;">
+          <label>
+            <span>US Rate Shock (bps)</span>
+            <input id="contagion-us-rate-input" type="number" min="-500" max="1000" step="25" value="${regionalSimRequest.us_rate_shock_bps}" />
+          </label>
+          <label>
+            <span>Global Trade Shock (%)</span>
+            <input id="contagion-trade-shock-input" type="number" min="0" max="100" step="5" value="${regionalSimRequest.global_trade_shock_pct}" />
+          </label>
+          <label>
+            <span>Risk-off Sentiment (0..1)</span>
+            <input id="contagion-sentiment-input" type="number" min="0" max="1" step="0.05" value="${regionalSimRequest.risk_off_sentiment}" />
+          </label>
+          <button class="command-button command-button--primary" id="simulate-contagion-btn" type="button" ${isSimulatingRegional ? "disabled" : ""} style="margin-top: 6px;">
+            ${isSimulatingRegional ? "Simulating..." : "Simulate Regional Contagion"}
+          </button>
+        </div>
+        <p class="manual-inputs-note">Models spillover across sovereign debt yields, FX exchange volatility, and bilateral trade flows.</p>
+      </div>
+    `;
+  }
+
+  function renderRegionalContagionResultPanel() {
+    if (!lastRegionalReport) return "";
+    const rep = lastRegionalReport;
+    const metrics = rep.regional_metrics || {};
+    const regKeys = Object.keys(metrics);
+
+    const getRiskClass = (level) => {
+      if (level === "SOVEREIGN_CRISIS") return "contagion-risk-crisis";
+      if (level === "HIGH_CONTAGION") return "contagion-risk-high";
+      if (level === "MODERATE_SPILLOVER") return "contagion-risk-moderate";
+      return "contagion-risk-calm";
+    };
+
+    return `
+      <section class="summary-block regional-contagion-result-panel" aria-label="Regional contagion results" style="margin-top: 10px;">
+        <div class="csi-gauge-meter">
+          <div>
+            <h2>Contagion Spillover Index (CSI)</h2>
+            <span class="trace-note">Systemic regional contagion intensity</span>
+          </div>
+          <span class="csi-score-value">${formatStress(rep.contagion_spillover_index)}</span>
+        </div>
+
+        <div class="sovereign-grid">
+          ${regKeys.map((regId) => {
+            const m = metrics[regId];
+            return `
+              <div class="sovereign-card">
+                <div class="sovereign-card-header">
+                  <span class="sovereign-card-title">${escapeHtml(m.region_name)}</span>
+                  <span class="distress-badge ${getRiskClass(m.risk_level)}">${escapeHtml(m.risk_level.replace(/_/g, " "))}</span>
+                </div>
+                <div class="metric-stack">
+                  <div class="metric-row"><span>Sovereign Yield</span><strong>${m.sovereign_spread_bps.toFixed(0)} bps</strong></div>
+                  <div class="metric-row"><span>FX Volatility</span><strong>${m.fx_volatility_pct.toFixed(1)}%</strong></div>
+                  <div class="metric-row"><span>Trade Contraction</span><strong>${m.trade_contraction_pct.toFixed(1)}%</strong></div>
+                  <div class="metric-row"><span>Stress Score</span><strong>${formatStress(m.contagion_stress_score)}</strong></div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+
+        <h3 style="margin-top: 12px; font-size: 0.8rem;">Bilateral Trade Spillover Matrix</h3>
+        <p class="manual-inputs-note">Export dependency weight matrix (T_A &rarr; B) across economic hubs.</p>
+        <div style="overflow-x: auto;">
+          <table class="trade-spillover-table">
+            <thead>
+              <tr>
+                <th>From \\ To</th>
+                ${regKeys.map((r) => `<th>${r.replace("reg_", "").toUpperCase()}</th>`).join("")}
+              </tr>
+            </thead>
+            <tbody>
+              ${regKeys.map((fromReg) => `
+                <tr>
+                  <td><strong>${fromReg.replace("reg_", "").toUpperCase()}</strong></td>
+                  ${regKeys.map((toReg) => {
+                    const weight = TRADE_SPILLOVER_MATRIX_LOCAL[fromReg]?.[toReg] ?? 0;
+                    return `<td>${fromReg === toReg ? "-" : weight.toFixed(2)}</td>`;
+                  }).join("")}
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
+  const ANOMALY_SERIES_STATS_LOCAL = {
+    FEDFUNDS: { mean: 2.50, std: 1.20, unit: "pct_points", nodeId: "rates" },
+    DCOILWTICO: { mean: 65.0, std: 12.0, unit: "USD/barrel", nodeId: "energy" },
+    MORTGAGE30US: { mean: 5.20, std: 1.10, unit: "pct_points", nodeId: "housing" },
+    T10Y2Y: { mean: 0.40, std: 0.75, unit: "pct_points", nodeId: "credit" },
+    CPIAUCSL: { mean: 3.00, std: 1.40, unit: "pct_points", nodeId: "inflation" },
+    UNRATE: { mean: 4.10, std: 0.95, unit: "pct_points", nodeId: "labor" },
+    BAMLH0A0HYM2: { mean: 4.20, std: 1.60, unit: "pct_points", nodeId: "market_sentiment" },
+    GDP: { mean: 2.10, std: 1.40, unit: "pct_points", nodeId: "consumer" },
+    PCE: { mean: 2.60, std: 1.10, unit: "pct_points", nodeId: "inflation" },
+    PPIACO: { mean: 210.0, std: 18.0, unit: "index_points", nodeId: "commodities" },
+    ECI: { mean: 3.20, std: 0.75, unit: "pct_points", nodeId: "labor" },
+    CES0000000001: { mean: 175.0, std: 75.0, unit: "thousands", nodeId: "labor" }
+  };
+
+  function evaluateAnomalyRadarLocal(customSignals = null) {
+    const signals = customSignals || LOCAL_EXTERNAL_SIGNALS;
+    const alerts = [];
+    let highestSeverity = "CALM";
+
+    signals.forEach((sig) => {
+      const seriesId = sig.series_id;
+      if (!seriesId || !(seriesId in ANOMALY_SERIES_STATS_LOCAL)) return;
+
+      const stats = ANOMALY_SERIES_STATS_LOCAL[seriesId];
+      const valChange = Number(sig.value_change) || 0;
+      const zScore = stats.std > 0 ? roundScore((Math.abs(valChange) - stats.mean) / stats.std) : 0;
+      const absZ = Math.abs(zScore);
+
+      let anomalyType = null;
+      let severity = null;
+      let summary = "";
+
+      if (absZ >= 3.0 || Math.abs(valChange) >= 5.0) {
+        anomalyType = "VOLATILITY_SPIKE";
+        severity = "CRITICAL";
+        summary = `Critical statistical anomaly in ${seriesId}: value change ${valChange >= 0 ? "+" : ""}${valChange.toFixed(2)} (${stats.unit}) reflects Z-score ${zScore >= 0 ? "+" : ""}${zScore.toFixed(2)}.`;
+      } else if (absZ >= 2.0 || Math.abs(valChange) >= 2.5) {
+        anomalyType = Math.abs(valChange) >= 3.0 ? "REGIME_SHIFT" : "VOLATILITY_SPIKE";
+        severity = "WARNING";
+        summary = `Elevated volatility in ${seriesId}: value change ${valChange >= 0 ? "+" : ""}${valChange.toFixed(2)} (${stats.unit}) exceeds 2-sigma threshold (Z-score ${zScore >= 0 ? "+" : ""}${zScore.toFixed(2)}).`;
+      } else if (absZ >= 1.2 || Math.abs(valChange) >= 1.0) {
+        anomalyType = "THRESHOLD_BREACH";
+        severity = "INFO";
+        summary = `Moderate shift in ${seriesId}: value change ${valChange >= 0 ? "+" : ""}${valChange.toFixed(2)} (${stats.unit}) registered (Z-score ${zScore >= 0 ? "+" : ""}${zScore.toFixed(2)}).`;
+      }
+
+      if (severity) {
+        alerts.push({
+          alert_id: `alert-${seriesId.toLowerCase()}-${alerts.length + 1}`,
+          series_id: seriesId,
+          node_id: stats.nodeId,
+          anomaly_type: anomalyType,
+          severity,
+          z_score: zScore,
+          value_change: valChange,
+          unit: stats.unit,
+          detected_at: sig.as_of_date || new Date().toISOString().split("T")[0],
+          summary
+        });
+
+        if (severity === "CRITICAL") highestSeverity = "CRITICAL";
+        else if (severity === "WARNING" && highestSeverity !== "CRITICAL") highestSeverity = "WARNING";
+        else if (severity === "INFO" && highestSeverity !== "CRITICAL" && highestSeverity !== "WARNING") highestSeverity = "INFO";
+      }
+    });
+
+    return {
+      timestamp: new Date().toISOString(),
+      contagion_risk_flag: highestSeverity === "WARNING" || highestSeverity === "CRITICAL",
+      monitored_series_count: Object.keys(ANOMALY_SERIES_STATS_LOCAL).length,
+      highest_severity: highestSeverity,
+      active_alerts: alerts,
+      boundary_notice: "Private research view; background anomaly detection relies on local statistical models and does not constitute financial advice."
+    };
+  }
+
+  function renderAnomalyRadarControl() {
+    return `
+      <div class="anomaly-radar-input" aria-label="Autonomous Anomaly Radar">
+        <p class="manual-inputs-title">Autonomous Background Telemetry &amp; Anomaly Radar <span>Local statistical Z-score monitor</span></p>
+        <p class="manual-inputs-note">Monitors 12 registered macro series for Z-score statistical outliers (|Z| &gt; 2.0), volatility spikes, and regime shifts.</p>
+        <button class="command-button command-button--primary" id="trigger-radar-scan-btn" type="button" ${isScanningAnomalyRadar ? "disabled" : ""} style="margin-top: 8px;">
+          ${isScanningAnomalyRadar ? "Scanning Telemetry..." : "Trigger Telemetry Scan"}
+        </button>
+      </div>
+    `;
+  }
+
+  function renderAnomalyRadarResultPanel() {
+    const report = lastAnomalyRadarReport || evaluateAnomalyRadarLocal();
+    const alerts = report.active_alerts || [];
+    const getSevBadgeClass = (sev) => {
+      if (sev === "CRITICAL") return "fragility-distress";
+      if (sev === "WARNING") return "fragility-elevated";
+      return "fragility-safe";
+    };
+
+    return `
+      <section class="summary-block anomaly-radar-result-panel" aria-label="Anomaly Radar Results" style="margin-top: 10px;">
+        <div class="fragility-score-header">
+          <div>
+            <h2>Macro Anomaly Radar</h2>
+            <span class="trace-note">${report.monitored_series_count} registered series monitored &middot; 100% local calculation</span>
+          </div>
+          <span class="distress-badge ${getSevBadgeClass(report.highest_severity)}">${escapeHtml(report.highest_severity)}</span>
+        </div>
+
+        ${alerts.length ? `
+          <div class="anomaly-alert-list" style="margin-top: 10px; display: grid; gap: 8px;">
+            ${alerts.map((al) => `
+              <div class="anomaly-alert-card" style="padding: 8px 10px; border-radius: 6px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <strong>${escapeHtml(al.series_id)} (${escapeHtml(al.node_id)})</strong>
+                  <span class="distress-badge ${getSevBadgeClass(al.severity)}">${escapeHtml(al.severity)}</span>
+                </div>
+                <p class="manual-inputs-note">${escapeHtml(al.summary)}</p>
+                <div class="trace-counts" style="margin-top: 4px;">
+                  <span>Type: ${escapeHtml(al.anomaly_type.replace(/_/g, " "))}</span>
+                  <span>Z-Score: ${al.z_score >= 0 ? "+" : ""}${al.z_score.toFixed(2)}</span>
+                  <span>Date: ${escapeHtml(al.detected_at)}</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+          <button class="command-button" id="apply-radar-anomaly-shocks-btn" type="button" style="margin-top: 10px;">Simulate Anomaly Stress Test</button>
+        ` : `
+          <p class="trace-note" style="margin-top: 8px;">🟢 All 12 monitored macro series are within 2-sigma baseline boundaries. No active anomalies detected.</p>
+        `}
+      </section>
+    `;
+  }
+
+  function evaluatePluginsLocal() {
+    return {
+      active_plugins: [
+        {
+          plugin_id: "cre_exposure",
+          plugin_name: "Commercial Real Estate & Private Credit Risk Plugin",
+          version: "1.0.0",
+          author: "Economic Mycelium Core",
+          description: "Injects Commercial Real Estate (CRE) debt stress nodes and non-bank private credit risk tendrils.",
+          is_active: true,
+          custom_nodes_count: 1,
+          custom_edges_count: 2
+        }
+      ],
+      total_custom_nodes: 1,
+      total_custom_edges: 2,
+      boundary_notice: "Private research view; plugins run 100% locally with zero external network transmission."
+    };
+  }
+
+  function renderPluginControl() {
+    return `
+      <div class="plugin-manager-input" aria-label="Plug-and-Play Private Plugin System">
+        <p class="manual-inputs-title">Plug-and-Play Private API &amp; Plugin Manager <span>Extensible local architecture</span></p>
+        <p class="manual-inputs-note">Scans plugins/ for local Python modules extending the graph with custom nodes, edges, and data connectors.</p>
+        <button class="command-button command-button--primary" id="reload-plugins-btn" type="button" ${isReloadingPlugins ? "disabled" : ""} style="margin-top: 8px;">
+          ${isReloadingPlugins ? "Scanning Plugins..." : "Reload Plugins"}
+        </button>
+      </div>
+    `;
+  }
+
+  function renderPluginResultPanel() {
+    const report = lastPluginReport || evaluatePluginsLocal();
+    const plugins = report.active_plugins || [];
+
+    return `
+      <section class="summary-block plugin-manager-panel" aria-label="Plugin Registry Results" style="margin-top: 10px;">
+        <div class="fragility-score-header">
+          <div>
+            <h2>Private Plugin Registry</h2>
+            <span class="trace-note">${report.total_custom_nodes} custom node(s) &middot; ${report.total_custom_edges} custom edge(s) &middot; 100% local processing</span>
+          </div>
+          <span class="status-chip status-chip--mode">${plugins.length} Plugin${plugins.length === 1 ? "" : "s"} Active</span>
+        </div>
+
+        <div class="plugin-list" style="margin-top: 10px; display: grid; gap: 8px;">
+          ${plugins.map((p) => `
+            <div class="plugin-card" style="padding: 10px 12px; border-radius: 6px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                <strong>🔌 ${escapeHtml(p.plugin_name)} (v${escapeHtml(p.version)})</strong>
+                <span class="distress-badge fragility-safe">&check; Active</span>
+              </div>
+              <p class="manual-inputs-note">${escapeHtml(p.description)}</p>
+              <div class="trace-counts" style="margin-top: 6px;">
+                <span>Author: ${escapeHtml(p.author)}</span>
+                <span>Custom Nodes: ${p.custom_nodes_count}</span>
+                <span>Custom Edges: ${p.custom_edges_count}</span>
+              </div>
+            </div>
+          `).join("")}
+        </div>
       </section>
     `;
   }
@@ -2898,7 +3837,7 @@
     `;
   }
 
-  function renderEdges(graph, currentStep, organicMap) {
+  function renderEdges(graph, currentStep, organicMap, visibleNodeIds = null) {
     const impactByKey = new Map(
       currentStep.edgeImpacts.map((impact) => [
         `${impact.source}->${impact.target}`,
@@ -2915,6 +3854,9 @@
         </defs>
         ${graph.edges
           .map((edge) => {
+            if (visibleNodeIds && (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target))) {
+              return "";
+            }
             const source = layout[edge.source];
             const target = layout[edge.target];
             const impact = impactByKey.get(`${edge.source}->${edge.target}`);
@@ -3148,6 +4090,257 @@
       cockpitUiState.activeWorkspace = "trace";
       rerenderCockpitNavigation("#sensitivity-target-select");
     });
+
+    document.querySelector("#synthesize-news-btn")?.addEventListener("click", () => {
+      runNewsSynthesis().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to synthesize news");
+      });
+    });
+
+    document.querySelector("#apply-synthesized-shocks")?.addEventListener("click", () => {
+      if (!lastNewsSynthesis?.extracted_shocks?.length) return;
+      syncFormDraftsFromDom();
+      shockMatrixRows = lastNewsSynthesis.extracted_shocks.map((s) => ({
+        nodeId: s.node_id,
+        magnitude: s.shock_magnitude,
+        waveDelay: s.wave_delay,
+        duration: s.duration
+      }));
+      cockpitUiState.activeWorkspace = "scenario";
+      cockpitUiState.scenarioAccordion = "matrix";
+      rerenderCockpitNavigation("#execute-shock-matrix");
+    });
+
+    document.querySelector("#simulate-contagion-btn")?.addEventListener("click", () => {
+      runRegionalContagionSimulation().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to simulate regional contagion");
+      });
+    });
+
+    document.querySelector("#trigger-radar-scan-btn")?.addEventListener("click", () => {
+      runAnomalyRadarScan().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to run anomaly radar scan");
+      });
+    });
+
+    document.querySelector("#apply-radar-anomaly-shocks-btn")?.addEventListener("click", () => {
+      const report = lastAnomalyRadarReport || evaluateAnomalyRadarLocal();
+      if (!report.active_alerts?.length) return;
+      syncFormDraftsFromDom();
+      shockMatrixRows = report.active_alerts.map((a) => ({
+        nodeId: a.node_id,
+        magnitude: roundScore(Math.min(1.0, Math.abs(a.z_score) * 0.15 + 0.20)),
+        waveDelay: 0,
+        duration: 2
+      }));
+      cockpitUiState.activeWorkspace = "scenario";
+      cockpitUiState.scenarioAccordion = "matrix";
+      rerenderCockpitNavigation("#execute-shock-matrix");
+    });
+
+    document.querySelector("#run-monte-carlo-btn")?.addEventListener("click", () => {
+      runMonteCarloSimulation().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to run Monte Carlo simulation");
+      });
+    });
+
+    document.querySelector("#mc-iterations-slider")?.addEventListener("input", (e) => {
+      monteCarloIterations = parseInt(e.target.value, 10) || 500;
+      const display = document.querySelector("#mc-iterations-val");
+      if (display) display.textContent = String(monteCarloIterations);
+    });
+
+    document.querySelector("#mc-variance-slider")?.addEventListener("input", (e) => {
+      monteCarloVariance = parseFloat(e.target.value) || 0.15;
+      const display = document.querySelector("#mc-variance-val");
+      if (display) display.textContent = `${(monteCarloVariance * 100).toFixed(0)}%`;
+    });
+
+    document.querySelector("#reload-plugins-btn")?.addEventListener("click", () => {
+      runPluginReload().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to reload plugins");
+      });
+    });
+  }
+
+  async function runPluginReload() {
+    isReloadingPlugins = true;
+    rerenderCockpitNavigation("#reload-plugins-btn");
+
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        const response = await fetch("/plugins/reload", { method: "POST" });
+        if (response.ok) {
+          lastPluginReport = await response.json();
+        } else {
+          lastPluginReport = evaluatePluginsLocal();
+        }
+      } else {
+        lastPluginReport = evaluatePluginsLocal();
+      }
+    } catch (err) {
+      lastPluginReport = evaluatePluginsLocal();
+    } finally {
+      isReloadingPlugins = false;
+      cockpitUiState.activeWorkspace = "ingest";
+      cockpitUiState.ingestTab = "plugins";
+      rerenderCockpitNavigation("#reload-plugins-btn");
+    }
+  }
+
+  async function runMonteCarloSimulation() {
+    syncFormDraftsFromDom();
+    isRunningMonteCarlo = true;
+    rerenderCockpitNavigation("#run-monte-carlo-btn");
+
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        const response = await fetch("/simulation/monte-carlo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            iterations: monteCarloIterations,
+            shock_variance: monteCarloVariance,
+            confidence_level: 0.95,
+            manual_inputs: manualInputs
+          })
+        });
+        if (response.ok) {
+          lastMonteCarloReport = await response.json();
+        } else {
+          lastMonteCarloReport = runMonteCarloSimulationLocal(monteCarloIterations, monteCarloVariance);
+        }
+      } else {
+        lastMonteCarloReport = runMonteCarloSimulationLocal(monteCarloIterations, monteCarloVariance);
+      }
+    } catch (err) {
+      lastMonteCarloReport = runMonteCarloSimulationLocal(monteCarloIterations, monteCarloVariance);
+    } finally {
+      isRunningMonteCarlo = false;
+      cockpitUiState.activeWorkspace = "scenario";
+      cockpitUiState.scenarioAccordion = "montecarlo";
+      rerenderCockpitNavigation("#run-monte-carlo-btn");
+    }
+  }
+
+  async function runAnomalyRadarScan() {
+    isScanningAnomalyRadar = true;
+    rerenderCockpitNavigation("#trigger-radar-scan-btn");
+
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        const response = await fetch("/telemetry/radar");
+        if (response.ok) {
+          lastAnomalyRadarReport = await response.json();
+        } else {
+          lastAnomalyRadarReport = evaluateAnomalyRadarLocal();
+        }
+      } else {
+        lastAnomalyRadarReport = evaluateAnomalyRadarLocal();
+      }
+    } catch (err) {
+      lastAnomalyRadarReport = evaluateAnomalyRadarLocal();
+    } finally {
+      isScanningAnomalyRadar = false;
+      cockpitUiState.activeWorkspace = "ingest";
+      cockpitUiState.ingestTab = "radar";
+      rerenderCockpitNavigation("#trigger-radar-scan-btn");
+    }
+  }
+
+  function syncFormDraftsFromDom() {
+    const presetEl = document.querySelector("#scenario-preset");
+    if (presetEl) selectedEventId = presetEl.value;
+    const fixtureEl = document.querySelector("#fixture-signal-select");
+    if (fixtureEl) selectedFixtureSignalIndex = Number(fixtureEl.value);
+    const liveSeriesEl = document.querySelector("#live-series-id-input");
+    if (liveSeriesEl) liveSeriesIdInput = liveSeriesEl.value;
+    const newsTextEl = document.querySelector("#news-text-input");
+    if (newsTextEl) newsSynthesizerText = newsTextEl.value;
+    const strategyEl = document.querySelector("#news-prompt-strategy");
+    if (strategyEl) newsPromptStrategy = strategyEl.value;
+    const eventTextEl = document.querySelector("#event-text-input");
+    if (eventTextEl) eventInputText = eventTextEl.value;
+
+    const usRateEl = document.querySelector("#contagion-us-rate-input");
+    if (usRateEl) regionalSimRequest.us_rate_shock_bps = parseFloat(usRateEl.value) || 0;
+    const tradeEl = document.querySelector("#contagion-trade-shock-input");
+    if (tradeEl) regionalSimRequest.global_trade_shock_pct = parseFloat(tradeEl.value) || 0;
+    const sentimentEl = document.querySelector("#contagion-sentiment-input");
+    if (sentimentEl) regionalSimRequest.risk_off_sentiment = parseFloat(sentimentEl.value) || 0;
+
+    document.querySelectorAll("[data-manual-input]").forEach((input) => {
+      const name = input.dataset.manualInput;
+      if (name in manualInputs) {
+        manualInputs[name] = Math.max(0, Math.min(1, parseFloat(input.value) || 0));
+      }
+    });
+  }
+
+  async function runRegionalContagionSimulation() {
+    syncFormDraftsFromDom();
+    isSimulatingRegional = true;
+    rerenderCockpitNavigation("#simulate-contagion-btn");
+
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        const response = await fetch("/contagion/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(regionalSimRequest)
+        });
+        if (response.ok) {
+          lastRegionalReport = await response.json();
+        } else {
+          lastRegionalReport = simulateRegionalContagionLocal(regionalSimRequest);
+        }
+      } else {
+        lastRegionalReport = simulateRegionalContagionLocal(regionalSimRequest);
+      }
+    } catch (err) {
+      lastRegionalReport = simulateRegionalContagionLocal(regionalSimRequest);
+    } finally {
+      isSimulatingRegional = false;
+      cockpitUiState.activeWorkspace = "ingest";
+      cockpitUiState.ingestTab = "contagion";
+      rerenderCockpitNavigation("#simulate-contagion-btn");
+    }
+  }
+
+  async function runNewsSynthesis() {
+    syncFormDraftsFromDom();
+    if (!newsSynthesizerText.trim()) return;
+
+    isSynthesizingNews = true;
+    rerenderCockpitNavigation("#synthesize-news-btn");
+
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        const response = await fetch("/synthesis/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: newsSynthesizerText,
+            prompt_strategy: newsPromptStrategy,
+            ollama_model: "llama3"
+          })
+        });
+        if (response.ok) {
+          lastNewsSynthesis = await response.json();
+        } else {
+          lastNewsSynthesis = synthesizeNewsLocal(newsSynthesizerText, newsPromptStrategy);
+        }
+      } else {
+        lastNewsSynthesis = synthesizeNewsLocal(newsSynthesizerText, newsPromptStrategy);
+      }
+    } catch (err) {
+      lastNewsSynthesis = synthesizeNewsLocal(newsSynthesizerText, newsPromptStrategy);
+    } finally {
+      isSynthesizingNews = false;
+      cockpitUiState.activeWorkspace = "ingest";
+      cockpitUiState.ingestTab = "synthesizer";
+      rerenderCockpitNavigation("#synthesize-news-btn");
+    }
   }
 
   function bindRunHistoryControls() {
@@ -3335,6 +4528,9 @@
     }
 
     const band = getStressBand(node.stress);
+    const isSector = Boolean(node.gics_code || node.gics_sector);
+    const isCorridor = Boolean(node.throughput_capacity_pct !== undefined && node.throughput_capacity_pct !== null);
+
     const metrics = [
       ["Stress signal", formatStress(node.stress)],
       ["Baseline stress", formatStress(baselineNode.stress)],
@@ -3349,12 +4545,29 @@
       ["Growth pressure", formatStress(node.growth_pressure)]
     ];
 
+    if (isSector) {
+      metrics.push(
+        ["GICS Code", node.gics_code ?? "—"],
+        ["GICS Sector", node.gics_sector ?? "—"],
+        ["Leverage Ratio", node.leverage_ratio ? `${node.leverage_ratio}x` : "—"],
+        ["Beta Sensitivity", node.beta_sensitivity ? `${node.beta_sensitivity}` : "—"],
+        ["Parent Cluster", node.parent_cluster ? titleCase(node.parent_cluster) : "—"]
+      );
+    } else if (isCorridor) {
+      metrics.push(
+        ["Throughput Cap", node.throughput_capacity_pct !== undefined && node.throughput_capacity_pct !== null ? `${Math.round(node.throughput_capacity_pct * 100)}%` : "—"],
+        ["Transit Delay", node.transit_delay_days ? `${node.transit_delay_days} days` : "0 days"],
+        ["Freight Multiplier", node.freight_rate_multiplier ? `${node.freight_rate_multiplier}x` : "1.0x"],
+        ["Chokepoint Type", node.chokepoint_type ? titleCase(node.chokepoint_type) : "Corridor Hub"]
+      );
+    }
+
     inspector.innerHTML = `
       <div class="inspector-heading">
-        <p class="eyebrow">Selected Node</p>
+        <p class="eyebrow">${isSector ? "GICS Sector Node" : isCorridor ? "Supply Chain Corridor" : "Selected Node"}</p>
         <h2>${node.label}</h2>
         <span class="stress-pill ${band}">${titleCase(band)} stress</span>
-        <span class="cluster-pill">${titleCase(node.cluster)}</span>
+        <span class="${isSector ? "gics-chip" : isCorridor ? "corridor-chip" : "cluster-pill"}">${isSector ? escapeHtml(node.gics_sector ?? "Sector") : isCorridor ? "Supply Chain Corridor" : titleCase(node.cluster)}</span>
       </div>
 
       <p class="node-description">${node.description}</p>
@@ -3392,6 +4605,110 @@
       </section>
 
       ${renderPathSensitivityInspectorCard(node.id)}
+      ${renderFinancialFragilityCard(node)}
+    `;
+  }
+
+  const SECTOR_DEBT_PROFILES_LOCAL = {
+    gics_software: { short1y: 0.15, med3y: 0.35, long5y: 0.50, coupon: 4.2, icrBase: 8.5 },
+    gics_hardware_semi: { short1y: 0.20, med3y: 0.40, long5y: 0.40, coupon: 4.5, icrBase: 6.2 },
+    gics_it_services: { short1y: 0.25, med3y: 0.45, long5y: 0.30, coupon: 4.8, icrBase: 5.4 },
+    gics_banks: { short1y: 0.40, med3y: 0.35, long5y: 0.25, coupon: 3.8, icrBase: 3.8 },
+    gics_diversified_financials: { short1y: 0.35, med3y: 0.40, long5y: 0.25, coupon: 5.1, icrBase: 4.1 },
+    gics_insurance: { short1y: 0.15, med3y: 0.30, long5y: 0.55, coupon: 4.6, icrBase: 5.8 },
+    gics_oil_gas_exploration: { short1y: 0.30, med3y: 0.45, long5y: 0.25, coupon: 6.5, icrBase: 3.2 },
+    gics_oil_gas_equipment: { short1y: 0.35, med3y: 0.45, long5y: 0.20, coupon: 7.2, icrBase: 2.6 },
+    gics_renewable_energy: { short1y: 0.28, med3y: 0.42, long5y: 0.30, coupon: 5.8, icrBase: 3.4 },
+    gics_aerospace_defense: { short1y: 0.12, med3y: 0.28, long5y: 0.60, coupon: 4.0, icrBase: 6.5 },
+    gics_building_products: { short1y: 0.32, med3y: 0.48, long5y: 0.20, coupon: 5.9, icrBase: 2.9 },
+    gics_transportation: { short1y: 0.25, med3y: 0.45, long5y: 0.30, coupon: 5.4, icrBase: 3.6 },
+    gics_automotive: { short1y: 0.35, med3y: 0.40, long5y: 0.25, coupon: 6.2, icrBase: 2.5 },
+    gics_retail: { short1y: 0.38, med3y: 0.42, long5y: 0.20, coupon: 6.0, icrBase: 2.8 },
+    gics_hotels_leisure: { short1y: 0.40, med3y: 0.40, long5y: 0.20, coupon: 6.8, icrBase: 2.2 },
+    gics_food_beverage: { short1y: 0.15, med3y: 0.35, long5y: 0.50, coupon: 4.1, icrBase: 7.2 },
+    gics_household_products: { short1y: 0.12, med3y: 0.38, long5y: 0.50, coupon: 4.3, icrBase: 7.8 },
+    gics_pharmaceuticals: { short1y: 0.10, med3y: 0.30, long5y: 0.60, coupon: 3.9, icrBase: 8.0 },
+    gics_biotechnology: { short1y: 0.22, med3y: 0.38, long5y: 0.40, coupon: 5.5, icrBase: 4.5 },
+    gics_healthcare_equipment: { short1y: 0.14, med3y: 0.36, long5y: 0.50, coupon: 4.2, icrBase: 6.8 },
+    gics_metals_mining: { short1y: 0.30, med3y: 0.45, long5y: 0.25, coupon: 5.8, icrBase: 3.1 },
+    gics_chemicals: { short1y: 0.26, med3y: 0.44, long5y: 0.30, coupon: 5.2, icrBase: 3.7 },
+    gics_utilities: { short1y: 0.20, med3y: 0.35, long5y: 0.45, coupon: 4.4, icrBase: 3.0 },
+    gics_reits: { short1y: 0.42, med3y: 0.38, long5y: 0.20, coupon: 5.6, icrBase: 1.9 }
+  };
+
+  function renderFinancialFragilityCard(node) {
+    if (!node.gics_code && !node.gics_sector) return "";
+    const profile = SECTOR_DEBT_PROFILES_LOCAL[node.id] || { short1y: 0.25, med3y: 0.45, long5y: 0.30, coupon: 5.0, icrBase: 3.5 };
+    const leverage = node.leverage_ratio || 2.5;
+    const stress = node.stress || 0.0;
+    const rateShockBps = 150.0;
+
+    const refiSpreadBps = rateShockBps * (0.8 + 0.4 * (leverage / 3.0));
+    const ebitdaDecay = Math.max(0.05, 1.0 - (0.5 * stress));
+    const interestMultiplier = 1.0 + (profile.short1y * (refiSpreadBps / 10000.0) / (profile.coupon / 100.0));
+    const icrStressed = Math.max(0.1, (profile.icrBase * ebitdaDecay) / interestMultiplier).toFixed(2);
+
+    const levComp = Math.min(1.0, leverage / 5.0) * 0.35;
+    const icrComp = Math.max(0.0, Math.min(1.0, (2.5 - parseFloat(icrStressed)) / 2.5)) * 0.45;
+    const refiComp = Math.min(1.0, profile.short1y * (stress + 0.2)) * 0.20;
+    const fragilityScore = Math.min(1.0, Math.max(0.0, levComp + icrComp + refiComp)).toFixed(3);
+
+    let flag = "SAFE";
+    let flagClass = "fragility-safe";
+    if (parseFloat(icrStressed) < 1.0 || parseFloat(fragilityScore) >= 0.75) {
+      flag = "DEBT DISTRESS";
+      flagClass = "fragility-distress";
+    } else if (parseFloat(icrStressed) < 1.5 || parseFloat(fragilityScore) >= 0.55) {
+      flag = "ELEVATED RISK";
+      flagClass = "fragility-elevated";
+    } else if (parseFloat(icrStressed) < 2.5 || parseFloat(fragilityScore) >= 0.35) {
+      flag = "WATCHLIST";
+      flagClass = "fragility-watchlist";
+    }
+
+    return `
+      <section class="evidence-block fragility-inspector-card" aria-label="Financial Fragility & Debt Maturity Card">
+        <h3>Corporate Debt & Fragility</h3>
+        <div class="fragility-score-header">
+          <div>
+            <span class="fragility-label">Fragility Score (FFI)</span>
+            <strong class="fragility-val">${fragilityScore}</strong>
+          </div>
+          <span class="distress-badge ${flagClass}">${flag}</span>
+        </div>
+        <div class="metric-grid">
+          <div class="metric-tile">
+            <span>Base ICR</span>
+            <strong>${profile.icrBase.toFixed(1)}x</strong>
+          </div>
+          <div class="metric-tile">
+            <span>Stressed ICR</span>
+            <strong>${icrStressed}x</strong>
+          </div>
+          <div class="metric-tile">
+            <span>Refi Spread</span>
+            <strong>+${refiSpreadBps.toFixed(0)} bps</strong>
+          </div>
+          <div class="metric-tile">
+            <span>Avg Coupon</span>
+            <strong>${profile.coupon.toFixed(1)}%</strong>
+          </div>
+        </div>
+
+        <div class="debt-maturity-wall">
+          <div class="debt-wall-title">Debt Maturity Wall</div>
+          <div class="debt-wall-bar">
+            <div class="debt-segment short-term" style="width: ${Math.round(profile.short1y * 100)}%" title="<= 1 Year: ${Math.round(profile.short1y * 100)}%"></div>
+            <div class="debt-segment med-term" style="width: ${Math.round(profile.med3y * 100)}%" title="2-3 Years: ${Math.round(profile.med3y * 100)}%"></div>
+            <div class="debt-segment long-term" style="width: ${Math.round(profile.long5y * 100)}%" title="> 3 Years: ${Math.round(profile.long5y * 100)}%"></div>
+          </div>
+          <div class="debt-wall-legend">
+            <span><i class="legend-short"></i> &le;1Y (${Math.round(profile.short1y * 100)}%)</span>
+            <span><i class="legend-med"></i> 2-3Y (${Math.round(profile.med3y * 100)}%)</span>
+            <span><i class="legend-long"></i> &gt;3Y (${Math.round(profile.long5y * 100)}%)</span>
+          </div>
+        </div>
+      </section>
     `;
   }
 

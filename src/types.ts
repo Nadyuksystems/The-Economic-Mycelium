@@ -1,3 +1,9 @@
+export enum LODLevel {
+  MACRO_ONLY = 0,
+  SECTORAL = 1,
+  FULL_DETAIL = 2
+}
+
 export type NodeType =
   | "policy"
   | "funding"
@@ -7,7 +13,9 @@ export type NodeType =
   | "commodity"
   | "household"
   | "sector"
-  | "sentiment";
+  | "sentiment"
+  | "corridor"
+  | "supply_chain";
 
 export type EdgeDirection = "pressure" | "relief";
 
@@ -48,6 +56,27 @@ export interface EconomicNode {
   description: string;
   evidence: string[];
   evidence_items?: EvidenceItem[];
+  gics_code?: string | null;
+  gics_sector?: string | null;
+  gics_industry_group?: string | null;
+  market_cap_weight?: number | null;
+  leverage_ratio?: number | null;
+  beta_sensitivity?: number | null;
+  parent_cluster?: string | null;
+  throughput_capacity_pct?: number | null;
+  transit_delay_days?: number | null;
+  freight_rate_multiplier?: number | null;
+  chokepoint_type?: string | null;
+}
+
+export interface SectorNode extends EconomicNode {
+  gics_code: string;
+  gics_sector: string;
+  gics_industry_group?: string | null;
+  market_cap_weight: number;
+  leverage_ratio: number;
+  beta_sensitivity: number;
+  parent_cluster: string;
 }
 
 export interface EconomicEdge {
@@ -60,11 +89,25 @@ export interface EconomicEdge {
   direction: EdgeDirection;
   explanation: string;
   evidence_items?: EvidenceItem[];
+  throughput_capacity_pct?: number | null;
+  transit_delay_days?: number | null;
+  freight_rate_multiplier?: number | null;
+  chokepoint_type?: string | null;
+}
+
+export interface SupplyChainEdge extends EconomicEdge {
+  throughput_capacity_pct: number;
+  transit_delay_days: number;
+  freight_rate_multiplier: number;
+  chokepoint_type?: string | null;
 }
 
 export interface EconomicGraph {
   nodes: EconomicNode[];
   edges: EconomicEdge[];
+  sectors?: SectorNode[];
+  corridors?: EconomicNode[];
+  supply_chain_edges?: SupplyChainEdge[];
   provenance?: SourceProvenance[];
 }
 

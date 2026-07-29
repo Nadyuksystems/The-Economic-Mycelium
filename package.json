@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "desktop": "python desktop/desktop_launcher.py",
     "test": "npm run test:js && npm run test:backend",
     "test:js": "node --test tests/*.test.ts",
     "test:backend": "python -m unittest discover -s tests -p \"*_test.py\""

@@ -7,18 +7,38 @@ from .causal_sensitivity import inspect_path_sensitivity
 from .contracts import (
     EconomicEvent,
     EconomicGraph,
+    EconomicNode,
     EventIngestionRequest,
     EventIngestionResult,
+    FinancialFragilityMetrics,
+    FragilityAssessmentReport,
+    AnomalyRadarReport,
+    DesktopStatusReport,
     HealthStatus,
+    LODLevel,
+    MacroAnomalyAlert,
     ManualScenarioInputs,
+    MonteCarloNodeDistribution,
+    MonteCarloReport,
+    MonteCarloRequest,
+    NewsSynthesisRequest,
+    NewsSynthesisResponse,
     PathSensitivityRequest,
     PathSensitivityReport,
+    PluginManifest,
+    PluginRegistryReport,
+    RegionalContagionReport,
+    RegionalContagionSimRequest,
     ReportBrandingOptions,
     ReportExportRequest,
     ReportExportResponse,
     ScenarioResult,
     ScenarioRunRequest,
+    SectorNode,
 )
+from .anomaly_radar import scan_anomaly_radar
+from .monte_carlo import run_monte_carlo_simulation
+from .plugin_system import get_plugin_registry_report, reload_plugins
 from .event_mapper import map_event_text
 from .external_adapter import (
     LiveSignalFetchRequest,
@@ -26,7 +46,10 @@ from .external_adapter import (
     SignalIngestionResult,
     normalize_signal,
 )
+from .fragility_model import assess_financial_fragility, calculate_sector_fragility
 from .freshness_monitor import RegistryFreshnessReport, evaluate_registry_freshness
+from .llm_synthesizer import synthesize_macro_news
+from .regional_contagion import get_trade_spillover_matrix, simulate_regional_contagion
 from .fred_client import FredClientError, get_fred_api_key
 from .fred_replay import FredReplayError, FredSnapshotValidationError
 from .live_ingestion import UnregisteredLiveSeriesError, ingest_live_fred
@@ -66,8 +89,21 @@ def health() -> HealthStatus:
 
 
 @app.get("/graph", response_model=EconomicGraph)
-def get_graph() -> EconomicGraph:
-    return load_graph()
+def get_graph(lod: int = 2) -> EconomicGraph:
+    """V3.0 Sector & Supply Chain: return EconomicGraph filtered by LOD level (0=Macro, 1=Sectoral, 2=Full)."""
+    return load_graph().filter_by_lod(lod)
+
+
+@app.get("/sectors", response_model=list[SectorNode])
+def get_sectors() -> list[SectorNode]:
+    """V3.0 Sector & Supply Chain: return all 24 GICS industry sector nodes."""
+    return load_graph().sectors
+
+
+@app.get("/corridors", response_model=list[EconomicNode])
+def get_corridors() -> list[EconomicNode]:
+    """V3.0 Sector & Supply Chain: return all supply chain corridor and bottleneck nodes."""
+    return load_graph().corridors
 
 
 @app.get("/events", response_model=list[EconomicEvent])
@@ -250,6 +286,109 @@ def post_report_export(request: ReportExportRequest) -> ReportExportResponse:
             "branding": request.branding.model_dump(),
         },
     )
+
+
+@app.post("/fragility/assess", response_model=FragilityAssessmentReport)
+def post_fragility_assess(
+    scenario_result: dict, rate_shock_bps: float = 150.0
+) -> FragilityAssessmentReport:
+    """V3.1 Corporate Debt & Financial Fragility Map: evaluates sector refinancing maturity walls,
+    stressed ICR, and financial fragility scores for an active scenario."""
+    return assess_financial_fragility(scenario_result, rate_shock_bps=rate_shock_bps)
+
+
+@app.get("/fragility/sector/{sector_id}", response_model=FinancialFragilityMetrics)
+def get_sector_fragility(
+    sector_id: str, stress_level: float = 0.0, rate_shock_bps: float = 150.0
+) -> FinancialFragilityMetrics:
+    """V3.1 Corporate Debt & Financial Fragility Map: returns balance sheet fragility metrics
+    and debt maturity profile for a specific GICS sector."""
+    graph = load_graph()
+    sector = next((s for s in graph.sectors if s.id == sector_id), None)
+    if not sector:
+        raise HTTPException(
+            status_code=404, detail=f"GICS sector node '{sector_id}' not found."
+        )
+
+    return calculate_sector_fragility(
+        sector_id=sector.id,
+        sector_name=sector.label,
+        leverage_ratio=sector.leverage_ratio,
+        stress_level=stress_level,
+        rate_shock_bps=rate_shock_bps,
+    )
+
+
+@app.post("/synthesis/synthesize", response_model=NewsSynthesisResponse)
+def post_news_synthesize(request: NewsSynthesisRequest) -> NewsSynthesisResponse:
+    """V3.2 Local LLM Macro News Synthesizer: translates raw unstructured macro news,
+    FOMC statements, and earnings transcripts into structured economic shock vectors."""
+    return synthesize_macro_news(request)
+
+
+@app.post("/contagion/simulate", response_model=RegionalContagionReport)
+def post_contagion_simulate(request: RegionalContagionSimRequest | None = None) -> RegionalContagionReport:
+    """V3.3 Regional Contagion Simulator: models geographic stress spillover across
+    sovereign debt spreads, foreign exchange volatility, and bilateral trade balances."""
+    return simulate_regional_contagion(request)
+
+
+@app.get("/contagion/matrix")
+def get_contagion_matrix() -> dict[str, dict[str, float]]:
+    """V3.3 Regional Contagion Simulator: returns static bilateral export dependency matrix."""
+    return get_trade_spillover_matrix()
+
+
+@app.get("/desktop/status", response_model=DesktopStatusReport)
+def get_desktop_status() -> DesktopStatusReport:
+    """V4.0 Native Desktop Packaging: returns desktop environment status, backend PID, and window metadata."""
+    import os
+    return DesktopStatusReport(
+        app_version="0.0.1",
+        environment="desktop_native",
+        backend_pid=os.getpid(),
+        is_backend_alive=True,
+        window_dimensions={"width": 1440, "height": 900},
+    )
+
+
+@app.get("/telemetry/radar", response_model=AnomalyRadarReport)
+def get_telemetry_radar() -> AnomalyRadarReport:
+    """V4.1 Autonomous Background Telemetry & Anomaly Radar: scans registered macro data feeds
+    for statistical Z-score outliers, velocity shifts, and regime anomalies."""
+    return scan_anomaly_radar()
+
+
+@app.post("/telemetry/scan", response_model=AnomalyRadarReport)
+def post_telemetry_scan(custom_signals: list[dict] | None = None) -> AnomalyRadarReport:
+    """V4.1 Autonomous Background Telemetry & Anomaly Radar: triggers explicit anomaly radar scan."""
+    return scan_anomaly_radar(custom_signals)
+
+
+@app.post("/simulation/monte-carlo", response_model=MonteCarloReport)
+def post_monte_carlo_simulation(request: MonteCarloRequest) -> MonteCarloReport:
+    """V4.2 Monte Carlo Causal Simulation Suite: executes N stochastic scenario trials to calculate
+    node stress distribution percentiles (P5, P50, P95) and tail risk."""
+    return run_monte_carlo_simulation(request)
+
+
+@app.get("/plugins/list", response_model=PluginRegistryReport)
+def get_plugins_list() -> PluginRegistryReport:
+    """V4.3 Plug-and-Play Private API & Plugin System: returns report of discovered and active local plugins."""
+    return get_plugin_registry_report()
+
+
+@app.post("/plugins/reload", response_model=PluginRegistryReport)
+def post_plugins_reload() -> PluginRegistryReport:
+    """V4.3 Plug-and-Play Private API & Plugin System: triggers immediate hot-reload scan of plugins directory."""
+    return reload_plugins()
+
+
+
+
+
+
+
 
 
 

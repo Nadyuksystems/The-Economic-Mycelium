@@ -44,10 +44,10 @@ Transforming the session terminal into a persistent local intelligence system.
 
 Extending the macro graph into micro-economic sectors, supply chain corridors, and local LLM intelligence.
 
-- [ ] **V3.0 Sectoral & Supply Chain Corridor Layer**: Expanding graph nodes into 24 industry sectors, shipping corridors, and supply chain bottlenecks.
-- [ ] **V3.1 Corporate Debt & Financial Fragility Map**: Mapping interest rate and credit shocks directly into corporate debt maturity walls and interest coverage metrics.
-- [ ] **V3.2 Local LLM (Ollama) Macro News Synthesizer**: 100% offline local AI integration for parsing macroeconomic news, central bank speeches, and earnings calls into shock vectors.
-- [ ] **V3.3 Regional Contagion Simulator**: Modeling geographic stress propagation across sovereign debt, currency pairs, and trade hubs.
+- [x] **V3.0 Sectoral & Supply Chain Corridor Layer**: Expanding graph nodes into 24 industry sectors, shipping corridors, and supply chain bottlenecks.
+- [x] **V3.1 Corporate Debt & Financial Fragility Map**: Mapping interest rate and credit shocks directly into corporate debt maturity walls and interest coverage metrics.
+- [x] **V3.2 Local LLM (Ollama) Macro News Synthesizer**: 100% offline local AI integration for parsing macroeconomic news, central bank speeches, and earnings calls into shock vectors.
+- [x] **V3.3 Regional Contagion Simulator**: Modeling geographic stress propagation across sovereign debt, currency pairs, and trade hubs.
 
 ---
 
@@ -55,7 +55,8 @@ Extending the macro graph into micro-economic sectors, supply chain corridors, a
 
 The ultimate private solo product: a fully self-contained, desktop-native macro intelligence terminal.
 
-- [ ] **V4.0 Native Desktop Packaging (Tauri / Electron)**: Single-binary cross-platform desktop application with zero external runtime dependencies.
-- [ ] **V4.1 Autonomous Background Telemetry & Anomaly Radar**: Real-time background monitor constantly checking macro data feeds and alerting on macro regime shifts.
-- [ ] **V4.2 Monte Carlo Causal Simulation Suite**: Running 10,000+ stochastic scenario variations to output probabilistic stress distribution bands for every graph node.
-- [ ] **V4.3 Plug-and-Play Private API & Plugin System**: Extensible local API allowing user-defined custom Python data connectors and custom graph nodes.
+- [x] **V4.0 Native Desktop Packaging (Tauri / Electron)**: Single-binary cross-platform desktop application with zero external runtime dependencies.
+- [x] **V4.1 Autonomous Background Telemetry & Anomaly Radar**: Real-time background monitor constantly checking macro data feeds and alerting on macro regime shifts.
+- [x] **V4.2 Monte Carlo Causal Simulation Suite**: Running 10,000+ stochastic scenario variations to output probabilistic stress distribution bands for every graph node.
+- [x] **V4.3 Plug-and-Play Private API & Plugin System**: Extensible local API allowing user-defined custom Python data connectors and custom graph nodes.
+
