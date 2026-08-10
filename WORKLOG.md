@@ -1,6 +1,107 @@
 # Worklog
 
+## 2026-08-09 America/Phoenix
+
+### Desktop Workspace Readability Follow-up
+
+Status: complete.
+
+Implemented:
+- Kept the pinned terminal frame and the existing map/workspace controls, but made both desktop side regions explicitly span the full available height. The left command/navigation rail remains anchored through the bottom navigation section; the right telemetry/selected-item rail retains its independent evidence scroll.
+- Raised the desktop workspace allocation from `132-180px` to a readable `220-320px` range. The map remains the flexible dominant center region, while Scenario, Ingest, History, and Trace no longer begin in a narrow 138px scrolling slit.
+- Added stable, contained workspace scrolling so a long active panel does not chain its scroll into the surrounding fixed terminal frame.
+
+Verification:
+- `npm.cmd test` passed: 108 JavaScript and 151 backend tests. `node --check src/app.js` and `git diff --check` passed.
+- The focused terminal-composition assertions now cover the full-height desktop side rails, larger lower-workspace allocation, and stable workspace scrollbar gutter.
+- The bundled headless browser runner is not installed in this environment, so this follow-up has automated coverage but no new screenshot. The prior Chunk 2 live Browser verification remains recorded above.
+
+## 2026-08-02 America/Phoenix
+
+### Terminal Composition, Chunk 2
+
+Status: complete.
+
+Implemented:
+- Rebalanced the existing desktop shell into a quieter 196px context rail, dominant center map, 340px telemetry/selection rail, and compact existing run/workspace instrumentation. No fourth column, new metric, backend contract, scenario rule, or map geometry was added.
+- Split the right rail into fixed run telemetry and an independently scrollable selected-item region. The detail region has a stable scrollbar gutter, visible scroll label, focusable accessible name, and bottom padding so metric/evidence tiles do not look permanently cut off.
+- Replaced Sector Exposure ellipsis-only access with two-column wrapped labels plus matching `title`, `aria-label`, `role="group"`, keyboard focus, and the existing derived stress values/order.
+- Made Runtime a passive primary status with a dashed/transparent treatment and demoted the synchronized map-header copy through `aria-hidden`, reduced opacity, and borderless styling. Fixed the Local fallback label's confirmed rail overflow by constraining/wrapping the primary status.
+- Preserved header -> command context -> map controls -> map -> inspector -> run strip -> workspace narrow ordering. Added the same 2px `#9ae4d1` focus treatment to LOD, 2D/3D, node, telemetry, inspector, rail, and workspace controls.
+- Live verification found that the pre-existing LOD buttons had never been bound. Added `bindLodControls()` through the existing presentation-only re-render path; the existing membership rules now switch 42 full-detail nodes -> 11 Macro nodes -> 42 without changing scenario state or map geometry.
+- Added `tests/terminalComposition.test.ts`, a live DOM-harness LOD regression test in `tests/researchCockpit.test.ts`, and updated the terminal-header nesting assertion.
+
+Verification:
+- `npm.cmd test`: 108 JavaScript and 151 backend tests passed. `node --check src/app.js` and `git diff --check` passed.
+- Backend mode at 1366x768 and 1280x800 passed baseline/scenario. Baseline was `0.32` average stress, `68%` health, SPI `32`; scenario was `0.35`, `65%`, SPI `35`, Rates most pressured. Map/workspace heights were 373-393/138px at 1366 and 366-381/144px at 1280.
+- Local fallback at both sizes produced the same baseline/scenario telemetry. Map/workspace heights were 355-375/138px at 1366 and 348-363/144px at 1280. Documents exactly matched viewport width/height with no page overflow; the left rail had `scrollWidth == clientWidth == 194` after the runtime-status fix.
+- At 1366, selected detail exposed 928-1015px of content inside a 226px viewport with `overflow-y: auto` and `scrollbar-gutter: stable`; pointer scrolling reached 541 of 722px for Housing. At 1280 the detail viewport was 258px. Full Sector labels had normal wrapping, visible overflow, accurate accessible names, and matching client/scroll dimensions.
+- Live controls passed: LOD 42 -> 11 -> 42 nodes, 3D canvas creation and return to 2D, Housing node selection, Trace navigation, and workspace collapse/expand. Rail, map, telemetry, inspector, and workspace keyboard targets showed a 2px `rgb(154, 228, 209)` outline.
+- At 800x900, region order was header -> rail -> map controls -> map -> inspector -> run strip -> workspace with no horizontal overflow. At 683x768, the 200%-equivalent reflow had `scrollWidth == clientWidth == 668`; all eight heatmap cells had matching client/scroll dimensions. Native zoom was not exposed by the browser boundary. Four reduced-motion blocks parsed; OS preference was `no-preference`. Console warning/error count was zero.
+- Backend and frontend processes launched for verification were cleaned up at session close.
+
+### Terminal Composition, Chunk 2 Handoff
+
+Status: complete documentation handoff; implementation not started.
+
+Added:
+- Created `docs/architecture/mycelium-terminal-chunk-2-handoff.md`, an implementation-ready composition brief derived from the completed Chunk 1 state and Claude's visual audit.
+- Limited Chunk 2 to existing-content composition: desktop region hierarchy, right-rail telemetry/selection scroll ownership, accessible full Sector Exposure labels, passive runtime-mode presentation, and responsive ordering.
+- Reserved node collisions/hierarchy, cluster headers, root/selection emphasis, tooltip/legend placement, and normalized-stress explanation for Chunk 3.
+- Kept reference-only Cycle/Sync, Data Layers, Capital Flows, regime probabilities, ticker/watchlist data, adaptive mode, and new units outside the chunk until truth-backed contracts exist.
+- Updated the terminal build brief and `CURRENT_STATE.md` to point to the new handoff without granting implementation authority.
+
+Verification:
+- Documentation-only pass; no runtime code, tests, or browser state changed.
+- Confirmed the handoff preserves the dirty Session 43/Chunk 1 files and requires the full automated and real-browser verification bar before Chunk 2 can close.
+
+### Terminal Shell Foundation, Chunk 1
+
+Status: complete.
+
+Implemented:
+- Added `docs/architecture/mycelium-terminal-build-command.md`, the execution brief for the reference terminal evolution. It records strict scope boundaries, four staged chunks, and model responsibilities: Codex/high for implementation, Claude/high for audit, Antigravity/medium for research and bounded planning, and GitHub/low for governance.
+- Preserved the existing uncommitted Session 43 terminal header and telemetry rail. Converted the root semantic tokens in `src/styles.css` to the dark observatory palette and added scoped Chunk 1 shell overrides for the app surround, left rail, inspector, workspace, controls, focus treatment, selected trace rows, and stress-body cards.
+- Kept all scenario, causal-trace, backend/local-fallback, and direct-open logic unchanged. No new terminal metrics, routes, data sources, or fabricated live/adaptive/sync claims were added.
+- Fixed the laptop-height regression exposed by the new header row: at desktop widths and heights up to 850px, the independently scrollable workspace now yields space back to the map (`minmax(150px, 20vh)`), with a slightly denser map header. The map is again taller than the lower workspace at both required desktop sizes.
+- Fixed 200%-equivalent reflow overflow by allowing the narrow command-rail status group to wrap within its container instead of keeping its 680px intrinsic width.
+- Hardened reduced-motion behavior so all animations and transitions collapse to 0.01ms/one iteration, while retaining the existing component-specific `animation: none` rules.
+
+Verification:
+- `npm.cmd test` passed after the fixes: 102 JavaScript tests and 151 backend tests.
+- `node --check src/app.js` passed.
+- `git diff --check` passed.
+- Real-browser Backend mode: 1366x768 rendered a 327px map over a 154px workspace; 1280x800 rendered a 335px map over a 160px workspace. Both documents exactly matched their viewport width and height with no page overflow.
+- Real-browser Local fallback mode: 1366x768 rendered a 327px map over a 154px workspace; 1280x800 rendered a 320px map over a 160px workspace. Both documents exactly matched their viewport width and height with no page overflow.
+- Browser scenario parity passed in both modes: baseline average stress/health `0.32 / 68%` became `0.35 / 65%`, Stress Propagation Index became `35`, and Rates was the most pressured node. Browser console warning/error count was zero.
+- Keyboard focus produced the intended 2px `#9ae4d1` visible outline on rail controls. At 800x900, the shell reflowed in the intended header -> command rail -> map header -> map -> inspector -> run strip -> workspace order with no horizontal overflow.
+- The browser security boundary did not expose native zoom controls. The layout-equivalent 200% check used a 683x768 CSS viewport (the effective width of 1366px at 200%): after the status-wrap fix, document `scrollWidth` equaled `clientWidth` at 668px and the shell stayed single-column and usable.
+- The active browser OS preference was `no-preference`; CSSOM inspection verified four parsed `prefers-reduced-motion: reduce` blocks, including the new global animation/transition cap and existing explicit workspace, accordion, root-pulse, and traced-edge shutdowns.
+
 ## 2026-07-28 America/Phoenix
+
+### Session 43 Terminal Header + Telemetry Rail (mycelium-terminal-ui-bridge-v0.md Phase C start)
+
+Status: complete (scoped start, not full mockup parity).
+
+Context: all five roadmap tiers (V0-V5) were backend/analytics-complete, but the live cockpit still looked nothing like the target "ECONOMIC MYCELIUM" terminal mockup -- it is the light-mode Research Cockpit shell (rail + map + workspace dock + inspector), not the dark terminal with header bar and telemetry sidebar described in `docs/architecture/mycelium-terminal-ui-bridge-v0.md`. Dark mode itself is still disabled repo-wide (Session 21) pending a full ~190-rule tokenization pass, so this session added new, self-contained dark surfaces rather than risk flipping the untokenized light-mode cascade.
+
+Implemented:
+- `renderTerminalHeader()` (`src/app.js`): a dark header bar spanning the full shell width above the existing 3-column grid (`.app-shell` now `grid-template-rows: auto 1fr`) showing brand, a live UTC clock (`#terminal-clock`, `startTerminalClock()`), a "Mycelial Health" figure (`100 - average run stress`, title-attribute-documented as derived-only, not a market/economic score), a Stress Regime chip, and a "Signal Mode: Deterministic" label (intentionally not "Adaptive" -- the engine has no ML/regime model to back that claim).
+- `renderTelemetryRail()` (`src/app.js`): a Stress Propagation Index (average run stress, 0-100) and a Sector Exposure mini-heatmap, both computed from already-existing run data via a new shared `computeClusterExposure()` helper (extracted from `renderClusterSummary`'s prior inline grouping logic, now used by both). Embedded inside the existing `#selection-inspector` aside (via a new optional `telemetryHtml` param on `renderSelectionInspector()`) rather than as a new grid column, so no existing layout/test assumption about the 3-column grid changed.
+- `src/styles.css`: new self-contained `.terminal-header*` / `.telemetry-rail` / `.telemetry-heatmap__cell` classes reusing the existing `#0b0f17`/`#0f172a` dark palette already used by the 3D canvas and hover popover, so this does not depend on (or risk regressing) the still-untokenized light-mode cockpit.
+- `tests/terminalHeader.test.ts`: 5 new source-pattern tests covering the header, clock guard, telemetry rail, inspector embedding, and CSS.
+
+Bug found and fixed in this session: `startTerminalClock()`'s `setInterval` call broke 44 of the existing DOM-harness tests (the lightweight harness has no timer globals) -- fixed with the same `typeof X === "function"` guard pattern already used for the harness's missing `.focus()`.
+
+Bug found, NOT fixed this session (flagged for follow-up): the Freshness SLA monitor (`renderFreshnessTable()`) and the rail's `#freshness-status-chip` ("🟢 12/12 Fresh") are hardcoded -- they always render green regardless of the real per-series freshness evaluation that already exists in `backend/freshness_monitor.py`. This predates this session; this session's new header intentionally avoids repeating the same fabrication pattern (no invented "sync %").
+
+Not done (explicitly out of scope for this pass, per the bridge doc's own multi-session Phase C estimate): Capital Flows, Regime Probabilities donut, radar/pentagon chart, live ticker ribbon, watchlist table, and the full repo-wide dark-mode tokenization pass. These need either genuinely new derivations or a large, separate tokenization effort and were not attempted here to avoid fabricating data or destabilizing ~190 untouched light-mode rules under time pressure.
+
+Verification:
+- `npm run test:js`: 102/102 (97 prior + 5 new) passing. `npm run test:backend`: 151/151 passing, unchanged (no backend file touched).
+- `node --check src/app.js` passed.
+- Browser verification (Claude Code's browser preview tool, both `backend` and `frontend` launch configs): Backend mode confirmed header/telemetry render with zero console errors; Mycelial Health (65%) and Stress Regime tracked exactly against `100 - current-run-strip's average stress (0.35)` after running the default Fed-rate-hike scenario, confirming the figure is a real derivation and not a static/fabricated number. `document.body.scrollWidth === window.innerWidth` at 1280px (no horizontal overflow introduced).
 
 ### Session 42 V5.0 WebGL 3D Visualizer & Compact Spatial Layout (Option A)
 

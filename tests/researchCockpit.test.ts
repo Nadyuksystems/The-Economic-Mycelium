@@ -187,6 +187,32 @@ test("cockpit shell renders the rail, map, inspector, and workspace dock", async
   assert.match(html, /Reset Baseline/);
 });
 
+test("LOD controls re-render the existing map membership without changing scenario state", async () => {
+  const { document, getHtml } = await renderFallbackHarness();
+  const lodButtons = document.querySelectorAll("[data-lod-level]");
+  const lod0 = lodButtons.find((element: any) => element.dataset.lodLevel === "0");
+  const lod2 = lodButtons.find((element: any) => element.dataset.lodLevel === "2");
+
+  assert.ok(lod0, "expected the LOD 0 control");
+  assert.ok(lod2, "expected the LOD 2 control");
+  assert.equal((getHtml().match(/class="node-button/g) ?? []).length, 42);
+
+  await clickAndSettle(lod0);
+  let html = getHtml();
+  assert.match(html, /class="lod-btn active" data-lod-level="0"/);
+  assert.equal((html.match(/class="node-button/g) ?? []).length, 11);
+  assert.match(html, />Scenario applied<|>Baseline</);
+
+  const rerenderedLod2 = document
+    .querySelectorAll("[data-lod-level]")
+    .find((element: any) => element.dataset.lodLevel === "2");
+  assert.ok(rerenderedLod2, "expected LOD 2 after the LOD 0 re-render");
+  await clickAndSettle(rerenderedLod2);
+  html = getHtml();
+  assert.match(html, /class="lod-btn active" data-lod-level="2"/);
+  assert.equal((html.match(/class="node-button/g) ?? []).length, 42);
+});
+
 test("Scenario is the default active workspace and exactly one tab is aria-selected", async () => {
   const { getHtml } = await renderFallbackHarness();
   const html = getHtml();

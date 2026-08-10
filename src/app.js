@@ -2163,7 +2163,11 @@
           <p class="system-note research-boundary">Private macro stress research view &middot; sample data may be used &middot; no market-action guidance.</p>
         </div>
         <div class="rail-status" aria-label="Runtime and scenario state">
-          <span class="status-chip status-chip--mode">${getRuntimeModeLabel()}</span>
+          <span
+            class="status-chip status-chip--mode runtime-status runtime-status--primary"
+            role="status"
+            aria-label="Runtime status: ${getRuntimeModeLabel()}"
+          ><span class="runtime-status__label">Runtime</span><strong>${getRuntimeModeLabel()}</strong></span>
           <span class="status-chip status-chip--mode" id="freshness-status-chip">🟢 12/12 Fresh</span>
           <span class="status-chip ${radarClass}" id="anomaly-radar-chip">${radarLabel}</span>
           <span class="status-chip status-chip--plugin" id="plugin-status-chip">🔌 ${activePluginsCount} Plugin${activePluginsCount === 1 ? "" : "s"}</span>
@@ -2214,7 +2218,10 @@
             <button type="button" class="view-toggle-btn${mapViewMode === "3D" ? " active" : ""}" id="view-mode-3d-btn">3D Spatial View</button>
           </div>
         </div>
-        <div class="mode-chip">${getRuntimeModeLabel()}</div>
+        <div class="mode-chip runtime-status runtime-status--secondary" aria-hidden="true">
+          <span class="runtime-status__label">Runtime</span>
+          <strong>${getRuntimeModeLabel()}</strong>
+        </div>
       </header>
       <section class="graph-canvas organic-stress-map cockpit-map" aria-label="Organic stress map">
         ${mapViewMode === "3D" ? `
@@ -2267,11 +2274,129 @@
     `;
   }
 
-  function renderSelectionInspector() {
+  function renderSelectionInspector(telemetryHtml = "") {
     return `
       <aside class="cockpit-inspector selection-inspector" id="selection-inspector" aria-label="Selected node or tendril inspector">
-        <div id="inspector"></div>
+        <section class="inspector-telemetry" aria-label="Current run telemetry">
+          ${telemetryHtml}
+        </section>
+        <section class="inspector-detail" aria-labelledby="inspector-detail-heading">
+          <header class="inspector-detail__header">
+            <div>
+              <p class="eyebrow">Selected item</p>
+              <h2 id="inspector-detail-heading">Detail and evidence</h2>
+            </div>
+            <span>Scroll for full detail</span>
+          </header>
+          <div id="inspector" tabindex="0" aria-label="Selected item detail; scroll for all metrics and evidence"></div>
+        </section>
       </aside>
+    `;
+  }
+
+  // Terminal header + telemetry rail (mycelium-terminal-ui-bridge-v0.md Phase
+  // C start): honest derivations of already-computed run data only -- no
+  // fabricated sync/regime/ML numbers. getTelemetryTier reuses the existing
+  // 5-band getStressBand() thresholds collapsed to a 3-value calm/elevated/
+  // material scale for header and heatmap coloring.
+  function getTelemetryTier(stress) {
+    const band = getStressBand(stress);
+    if (band === "stable" || band === "neutral") return "calm";
+    if (band === "elevated") return "elevated";
+    return "material";
+  }
+
+  let terminalClockStarted = false;
+  function startTerminalClock() {
+    if (terminalClockStarted) return;
+    terminalClockStarted = true;
+    const update = () => {
+      const el = document.querySelector("#terminal-clock");
+      if (el) {
+        el.textContent = `${new Date().toISOString().slice(11, 19)} UTC`;
+      }
+    };
+    update();
+    // The lightweight DOM harness used by tests/*.test.ts has no timer
+    // globals (see the .focus() guard above for the same pattern).
+    if (typeof setInterval === "function") {
+      setInterval(update, 1000);
+    }
+  }
+
+  function renderTerminalHeader(summary, organicMap) {
+    const healthPct = Math.max(0, Math.min(100, Math.round((1 - summary.averageStress) * 100)));
+    const tier = getTelemetryTier(summary.averageStress);
+    const tierLabel = tier === "calm" ? "Calm" : tier === "elevated" ? "Elevated" : "Material";
+    return `
+      <header class="terminal-header" aria-label="Terminal header">
+        <div class="terminal-header__brand">
+          <h1>ECONOMIC MYCELIUM</h1>
+          <span>Macro Intelligence Terminal</span>
+        </div>
+        <div class="terminal-header__stats">
+          <div class="terminal-header__stat">
+            <span class="terminal-header__stat-label">System Time (UTC)</span>
+            <span class="terminal-header__stat-value" id="terminal-clock">--:--:--</span>
+          </div>
+          <div class="terminal-header__stat">
+            <span class="terminal-header__stat-label">Mycelial Health</span>
+            <span class="terminal-header__stat-value ${tier}" title="100 minus the current run's average node stress. Derived from this run only -- not a market or economic forecast.">${healthPct}%</span>
+          </div>
+          <div class="terminal-header__stat">
+            <span class="terminal-header__stat-label">Stress Regime</span>
+            <span class="terminal-header__stat-value ${tier}">${tierLabel}</span>
+          </div>
+          <div class="terminal-header__stat">
+            <span class="terminal-header__stat-label">Signal Mode</span>
+            <span class="terminal-header__stat-value">Deterministic</span>
+          </div>
+        </div>
+      </header>
+    `;
+  }
+
+  function renderTelemetryRail(currentNodes, scenarioView, summary, organicMap) {
+    const clusters = computeClusterExposure(currentNodes, scenarioView?.stress_summary?.clusters).slice(0, 8);
+    const spiTier = getTelemetryTier(summary.averageStress);
+    const spiScore = Math.round(summary.averageStress * 100);
+    return `
+      <div class="telemetry-rail" aria-label="Telemetry rail">
+        <section class="telemetry-rail__section" aria-labelledby="telemetry-spi-heading">
+          <h2 id="telemetry-spi-heading">Stress Propagation Index</h2>
+          <div class="telemetry-spi">
+            <span class="telemetry-spi__value ${spiTier}">${spiScore}</span>
+            <span class="telemetry-spi__scale">/ 100 &middot; ${organicMap.materialDownstreamPropagation ? "Material causal paths active" : "Calm / low propagation"}</span>
+          </div>
+          <p class="telemetry-spi__note">Derived from this run's average stress across ${currentNodes.length} graph nodes. Not a market signal.</p>
+        </section>
+        <section class="telemetry-rail__section" aria-labelledby="sector-exposure-heading">
+          <h2 id="sector-exposure-heading">Sector Exposure</h2>
+          <div class="telemetry-heatmap">
+            ${clusters
+              .map(
+                (cluster) => {
+                  const clusterLabel = escapeHtml(titleCase(cluster.cluster));
+                  const clusterSummary = `${clusterLabel}: ${formatStress(cluster.averageStress)} average stress across ${cluster.count} node${cluster.count === 1 ? "" : "s"}`;
+                  return `
+                    <div
+                      class="telemetry-heatmap__cell ${getTelemetryTier(cluster.averageStress)}"
+                      tabindex="0"
+                      role="group"
+                      aria-label="${clusterSummary}"
+                      title="${clusterSummary}"
+                    >
+                      <span>${clusterLabel}</span>
+                      <span>${formatStress(cluster.averageStress)}</span>
+                    </div>
+                  `;
+                }
+              )
+              .join("")}
+          </div>
+          <p class="telemetry-spi__note">Relative stress exposure per cluster in this run &middot; not investment guidance.</p>
+        </section>
+      </div>
     `;
   }
 
@@ -2428,18 +2553,21 @@
     };
 
     app.innerHTML = `
+      ${renderTerminalHeader(summary, organicMap)}
       ${renderCommandRail(scenarioApplied, stateLabel)}
       <div class="cockpit-center">
         ${renderMapWorkspace(baselineGraph, event, stateLabel, currentStep, organicMap, changedSinceSelectedIds)}
         ${renderCurrentRunStrip(event, stateLabel, summary, organicMap)}
         ${renderWorkspaceDock(workspacePanels)}
       </div>
-      ${renderSelectionInspector()}
+      ${renderSelectionInspector(renderTelemetryRail(currentStep.nodes, scenarioView, summary, organicMap))}
     `;
 
+    startTerminalClock();
     bindCommandRail();
     bindWorkspaceDock();
     bindRunHistoryControls();
+    bindLodControls();
     bindViewModeToggles();
     bindHoverPopover(currentStep.nodes, organicMap);
 
@@ -2468,6 +2596,17 @@
       scenarioView,
       organicMap
     );
+  }
+
+  function bindLodControls() {
+    document.querySelectorAll("[data-lod-level]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextLodLevel = Number(button.dataset.lodLevel);
+        if (![0, 1, 2].includes(nextLodLevel) || nextLodLevel === currentLodLevel) return;
+        currentLodLevel = nextLodLevel;
+        rerenderCockpitNavigation(`[data-lod-level="${nextLodLevel}"]`);
+      });
+    });
   }
 
   function bindViewModeToggles() {
@@ -3311,7 +3450,7 @@
     `;
   }
 
-  function renderClusterSummary(nodes, backendClusters = null) {
+  function computeClusterExposure(nodes, backendClusters = null) {
     const clusters = backendClusters?.length
       ? backendClusters.map((cluster) => ({
           cluster: cluster.cluster,
@@ -3332,8 +3471,13 @@
           .map((cluster) => ({
             ...cluster,
             averageStress: roundScore(cluster.stressTotal / cluster.count)
-          }))
-          .sort((a, b) => b.averageStress - a.averageStress);
+          }));
+
+    return clusters.sort((a, b) => b.averageStress - a.averageStress);
+  }
+
+  function renderClusterSummary(nodes, backendClusters = null) {
+    const clusters = computeClusterExposure(nodes, backendClusters);
 
     return `
       <div class="cluster-list">

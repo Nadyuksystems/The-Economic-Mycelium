@@ -1,32 +1,35 @@
 :root {
-  color-scheme: light;
+  color-scheme: dark;
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
-  background: #e7ebee;
-  color: #202326;
+  background: #0a1112;
+  color: #e3ece8;
   font-size: 16px;
   letter-spacing: 0;
 
   /* Research Cockpit V0 visual language: semantic tokens per
      docs/architecture/research-cockpit-v0-visual-language.md sections 3/4/8.
-     Light mode (mineral paper) is the default; dark mode (graphite/blue-green)
-     overrides via prefers-color-scheme below. Components should consume
-     these semantic roles rather than hard-coded colors where practical. */
-  --surface-app: #e9ede8;
-  --surface-map-surround: #dde4e1;
-  --surface-primary: #f8faf8;
-  --surface-raised: #ffffff;
-  --surface-inset: #f0f4f1;
-  --text-primary: #1c2524;
-  --text-secondary: #5c6966;
-  --text-tertiary: #7a8581;
-  --border-quiet: #d1dad5;
-  --border-strong: #2d6d62;
-  --accent-moss: #4e8a67;
-  --stress-material: #b76835;
-  --stress-high: #a84c43;
-  --state-calm: #5e8d89;
+     Chunk 1 activates the graphite/blue-green observatory foundation as the
+     single shell theme. Components should consume these semantic roles rather
+     than hard-coded colors where practical. */
+  --surface-app: #0a1112;
+  --surface-map-surround: #0b1717;
+  --surface-primary: #101b1c;
+  --surface-raised: #162425;
+  --surface-inset: #0d1718;
+  --text-primary: #e3ece8;
+  --text-secondary: #a2b2ad;
+  --text-tertiary: #71817d;
+  --border-quiet: #263737;
+  --border-strong: #67b7a4;
+  --accent-moss: #78b97a;
+  --stress-material: #d28b4d;
+  --stress-high: #d56d62;
+  --state-calm: #70aaa6;
+  --surface-warning: #211914;
+  --surface-selected: #182b2a;
+  --focus-ring: #9ae4d1;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -41,19 +44,14 @@
   --motion-medium: 200ms;
 }
 
-/* Dark mode is intentionally NOT activated in this pass. The visual-language
-   doc's dark palette exists as semantic tokens above for a future pass, but
-   ~190 other rules in this file still use hard-coded light-mode hex colors
-   (command buttons, run-history rows, map header, etc.). Turning on
-   `prefers-color-scheme: dark` here left those unconverted rules mismatched
-   against the new dark tokens, producing near-invisible button labels and
-   history-row text for OS-dark users (Fable audit, PR #8). Re-enable only
-   once every remaining hard-coded color in this file is tokenized and a
-   full dark-mode pass is verified across the app. */
-
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -65,7 +63,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #e7ebee;
+  background: var(--surface-app);
 }
 
 button {
@@ -1780,6 +1778,16 @@ tr.universal-pressure-point {
     flex: 0 0 auto;
   }
 
+  .rail-status {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rail-commands {
+    flex: 0 1 auto;
+  }
+
   .rail-workspace-nav {
     display: none;
   }
@@ -2463,9 +2471,645 @@ tr.universal-pressure-point {
   padding: 1px 4px !important;
 }
 
+/* Terminal header + telemetry rail (mycelium-terminal-ui-bridge-v0.md Phase C
+   start). Self-contained dark surface reusing the #0b0f17/#0f172a palette
+   already used by the 3D canvas and hover popover, so it does not depend on
+   (or risk destabilizing) the still-untokenized light-mode cockpit shell --
+   see the dark-mode note at the top of this file for why that matters. */
+.app-shell {
+  grid-template-rows: auto 1fr;
+}
 
+.terminal-header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  background: linear-gradient(180deg, #10151f 0%, #0b0f17 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-md);
+  padding: 10px 18px;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow: hidden;
+}
 
+.terminal-header__brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
 
+.terminal-header__brand h1 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.terminal-header__brand span {
+  font-size: 0.68rem;
+  color: #7d8ba0;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-header__stats {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+}
+
+.terminal-header__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+  min-width: 78px;
+}
+
+.terminal-header__stat-label {
+  font-size: 0.62rem;
+  color: #7d8ba0;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.terminal-header__stat-value {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.terminal-header__stat-value.calm { color: #34d399; }
+.terminal-header__stat-value.elevated { color: #fbbf24; }
+.terminal-header__stat-value.material { color: #f87171; }
+
+.telemetry-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background: linear-gradient(180deg, #10151f 0%, #0b0f17 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  color: #e2e8f0;
+}
+
+.telemetry-rail h2 {
+  margin: 0 0 2px 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.telemetry-spi {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.telemetry-spi__value {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+
+.telemetry-spi__scale {
+  font-size: 0.78rem;
+  color: #7d8ba0;
+}
+
+.telemetry-spi__note {
+  margin: 2px 0 0 0;
+  font-size: 0.7rem;
+  color: #7d8ba0;
+}
+
+.telemetry-heatmap {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.telemetry-heatmap__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+.telemetry-heatmap__cell span:first-child {
+  font-size: 0.6rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.telemetry-heatmap__cell span:last-child {
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.telemetry-heatmap__cell.calm { border-left: 3px solid #34d399; }
+.telemetry-heatmap__cell.elevated { border-left: 3px solid #fbbf24; }
+.telemetry-heatmap__cell.material { border-left: 3px solid #f87171; }
+.telemetry-heatmap__cell.calm span:last-child { color: #34d399; }
+.telemetry-heatmap__cell.elevated span:last-child { color: #fbbf24; }
+.telemetry-heatmap__cell.material span:last-child { color: #f87171; }
+
+@media (max-width: 900px) {
+  .terminal-header__stats {
+    display: none;
+  }
+}
+
+/* Terminal shell foundation, Chunk 1. These scoped overrides complete the
+   observatory surface system for the existing cockpit without changing the
+   markup or any scenario/trace behavior. Component-specific visual work and
+   map treatment belong to later chunks. */
+.app-shell {
+  background:
+    radial-gradient(circle at 53% 28%, rgba(58, 122, 107, 0.11), transparent 32%),
+    var(--surface-app);
+}
+
+.cockpit-rail,
+.cockpit-inspector,
+.workspace-dock,
+.current-run-strip,
+.cockpit-accordion {
+  box-shadow: none;
+}
+
+.cockpit-rail {
+  background: linear-gradient(180deg, #101a1b, #0d1617);
+}
+
+.cockpit-inspector {
+  background: linear-gradient(180deg, #121e1f, #0d1718);
+  border-left-color: var(--border-strong);
+}
+
+.map-header,
+.event-feed {
+  border-color: var(--border-quiet);
+  background: var(--surface-primary);
+}
+
+.map-header h2,
+.metric-row strong,
+.distribution-row strong,
+.ranked-row strong,
+.cluster-row strong,
+.feed-item strong,
+.causal-list strong,
+.causal-list span,
+.edge-contribution-table h3 {
+  color: var(--text-primary);
+}
+
+.eyebrow,
+.system-note,
+.node-description,
+.feed-item p,
+.evidence-block li,
+.causal-note,
+.causal-list p,
+.metric-row span,
+.distribution-row span,
+.ranked-row span,
+.cluster-row span,
+.trace-comparison-row span,
+.trace-comparison-row p,
+.edge-contribution-row {
+  color: var(--text-secondary);
+}
+
+.command-button {
+  border-color: var(--border-quiet);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.command-button.primary,
+.command-button--primary {
+  border-color: #3d796e;
+  background: #184b45;
+  color: #e7f4ef;
+}
+
+.command-button:hover:not(:disabled),
+.command-button--primary:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-selected);
+}
+
+.command-button.primary:hover:not(:disabled),
+.command-button--primary:hover:not(:disabled) {
+  background: #216057;
+}
+
+.command-button:focus-visible,
+.rail-workspace-button:focus-visible,
+.workspace-tab:focus-visible,
+.workspace-subtab:focus-visible,
+.accordion-toggle:focus-visible,
+.workspace-collapse-toggle:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+.mode-chip,
+.cluster-pill,
+.ranked-row span,
+.feed-wave {
+  border-color: var(--border-quiet);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+}
+
+.feed-item,
+.metric-tile,
+.causal-list li,
+.edge-contribution-row {
+  border-color: var(--border-quiet);
+  background: var(--surface-raised);
+}
+
+.feed-item.branch,
+.trace-list .trace-selected,
+.trace-comparison-row.trace-selected,
+.edge-contribution-row.trace-selected {
+  background: var(--surface-warning);
+}
+
+.trace-list .trace-selected,
+.trace-comparison-row.trace-selected,
+.edge-contribution-row.trace-selected {
+  box-shadow: 0 0 0 2px var(--stress-material);
+}
+
+.metric-tile span,
+.edge-contribution-head {
+  color: var(--text-tertiary);
+}
+
+.metric-tile strong {
+  color: var(--text-primary);
+}
+
+.node-button.stable { --node-bg: #16342f; --node-color: #83d0bd; }
+.node-button.neutral { --node-bg: #202b2c; --node-color: #b3c1bd; }
+.node-button.elevated { --node-bg: #3b2a16; --node-color: #f0bb63; }
+.node-button.high { --node-bg: #41231f; --node-color: #ee8b7c; }
+.node-button.extreme { --node-bg: #4a1d1c; --node-color: #ff9a8f; }
+
+.scenario-preset,
+.scenario-laboratory,
+.manual-inputs {
+  border-color: var(--border-quiet);
+  background: var(--surface-raised);
+}
+
+.scenario-preset label,
+.scenario-laboratory label,
+.manual-inputs-title,
+.manual-inputs-title span,
+.manual-inputs-note {
+  color: var(--text-secondary);
+}
+
+.scenario-preset select,
+.scenario-laboratory select,
+.external-signal-input select,
+.shock-matrix-field select,
+.shock-matrix-field input[type="number"],
+.report-branding-field select,
+.report-branding-field textarea,
+.event-input textarea {
+  border-color: var(--border-quiet);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  color-scheme: dark;
+}
+
+@media (max-width: 1450px) {
+  .terminal-header {
+    padding-inline: var(--space-3);
+  }
+
+  .terminal-header__brand span {
+    display: none;
+  }
+
+  .terminal-header__stats {
+    gap: var(--space-2);
+  }
+
+  .terminal-header__stat {
+    min-width: 70px;
+  }
+}
+
+/* The added terminal header consumes one more shell row than the pre-terminal
+   cockpit. At laptop heights, return that space from the independently
+   scrollable dock so the causal map remains the dominant center surface. */
+@media (min-width: 900.01px) and (max-height: 850px) {
+  .cockpit-center {
+    grid-template-rows: auto minmax(0, 1fr) auto minmax(150px, 20vh);
+    gap: var(--space-2);
+  }
+
+  .map-header {
+    gap: var(--space-3);
+    padding: 10px var(--space-3);
+  }
+
+  .map-header h2 {
+    font-size: 0.9rem;
+    line-height: 1.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-button,
+  .workspace-tab,
+  .workspace-subtab,
+  .rail-workspace-button {
+    transition: none;
+  }
+}
+
+/* Terminal composition, Chunk 2. This pass changes region hierarchy and
+   scroll ownership only. It deliberately leaves map geometry, node styling,
+   data derivation, and workspace behavior untouched. */
+@media (min-width: 1100.01px) {
+  .app-shell {
+    grid-template-columns: minmax(168px, 196px) minmax(520px, 1fr) minmax(310px, 340px);
+    gap: var(--space-3);
+  }
+}
+
+.cockpit-rail {
+  gap: var(--space-4);
+  padding: var(--space-3);
+}
+
+.cockpit-inspector {
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.inspector-telemetry {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border-quiet);
+  padding: var(--space-3);
+}
+
+.telemetry-rail {
+  gap: var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.telemetry-rail__section {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.telemetry-rail__section + .telemetry-rail__section {
+  border-top: 1px solid var(--border-quiet);
+  padding-top: var(--space-3);
+}
+
+.inspector-detail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 var(--space-2) var(--space-3) var(--space-3);
+}
+
+.inspector-detail__header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--border-quiet);
+  padding: var(--space-3) var(--space-1) var(--space-2) 0;
+}
+
+.inspector-detail__header .eyebrow {
+  margin: 0 0 2px;
+}
+
+.inspector-detail__header h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.inspector-detail__header > span {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 0.65rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+#inspector {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-2) var(--space-5) 0;
+  scrollbar-color: var(--border-strong) var(--surface-inset);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+#inspector:focus-visible,
+.telemetry-heatmap__cell:focus-visible,
+.lod-btn:focus-visible,
+.view-toggle-btn:focus-visible,
+.node-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#inspector::-webkit-scrollbar {
+  width: 9px;
+}
+
+#inspector::-webkit-scrollbar-track {
+  background: var(--surface-inset);
+  border-radius: 999px;
+}
+
+#inspector::-webkit-scrollbar-thumb {
+  border: 2px solid var(--surface-inset);
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.telemetry-heatmap {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.telemetry-heatmap__cell {
+  min-width: 0;
+  min-height: 40px;
+  justify-content: space-between;
+  overflow: visible;
+}
+
+.telemetry-heatmap__cell span:first-child {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.2;
+}
+
+.runtime-status {
+  cursor: default;
+  user-select: text;
+}
+
+.runtime-status__label {
+  color: var(--text-tertiary);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.runtime-status strong {
+  color: inherit;
+  font-size: inherit;
+}
+
+.runtime-status--primary {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border-style: dashed;
+  background: transparent;
+  white-space: normal;
+}
+
+.runtime-status--primary strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.mode-chip.runtime-status--secondary {
+  gap: var(--space-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--text-tertiary);
+  opacity: 0.72;
+}
+
+@media (min-width: 900.01px) {
+  /* The viewport is a terminal frame: both side regions run from the header
+     to the bottom edge and own their own overflow. This keeps the left
+     command index anchored at the bottom and lets selected-item evidence
+     scroll without moving the map or the shell. */
+  .cockpit-rail,
+  .cockpit-inspector {
+    height: 100%;
+  }
+
+  .cockpit-center {
+    /* A 132px workspace forces long-form Scenario/Trace controls into a
+       cramped, hard-to-read scrollbar. Reserve a readable lower panel while
+       keeping the causal map as the flexible, dominant center region. */
+    grid-template-rows: auto minmax(0, 1fr) auto minmax(220px, clamp(220px, 28vh, 320px));
+    gap: var(--space-2);
+  }
+
+  .current-run-strip {
+    gap: var(--space-1) var(--space-3);
+    padding: 6px var(--space-3);
+  }
+
+  .workspace-tabs {
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .workspace-tab {
+    padding: 6px var(--space-2);
+  }
+
+  .workspace-body {
+    padding: var(--space-2) var(--space-3);
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+}
+
+@media (max-width: 900px) {
+  .cockpit-inspector {
+    max-height: none;
+  }
+
+  .inspector-detail {
+    flex: 0 0 auto;
+    min-height: 260px;
+    max-height: 50vh;
+  }
+
+  .telemetry-heatmap {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .telemetry-heatmap {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .inspector-detail__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
 
 
 
