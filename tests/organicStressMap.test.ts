@@ -53,6 +53,9 @@ test("Organic Stress Map renders deterministic trace roles and tendrils", () => 
   assert.match(appSource, /class="edge \$\{stressClass\}/);
   assert.match(stylesSource, /\.edge\.traced/);
   assert.match(stylesSource, /\.organic-region/);
+  assert.doesNotMatch(appSource, /marker-end=/);
+  assert.doesNotMatch(appSource, /<marker id="arrow"/);
+  assert.doesNotMatch(stylesSource, /\.arrow-head/);
 });
 
 test("Organic Stress Map holds calm state when the trace reports no material propagation", () => {

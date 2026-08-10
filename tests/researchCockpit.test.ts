@@ -172,11 +172,11 @@ function isWorkspaceHidden(html: string, workspace: string): boolean {
   return /\bhidden\b/.test(match[1]);
 }
 
-test("cockpit shell renders the rail, map, inspector, and workspace dock", async () => {
+test("cockpit shell renders top controls, left workspace, map, and inspector", async () => {
   const { getHtml } = await renderFallbackHarness();
   const html = getHtml();
 
-  assert.match(html, /class="cockpit-rail"/);
+  assert.match(html, /class="terminal-header__controls"/);
   assert.match(html, /class="cockpit-center"/);
   assert.match(html, /id="selection-inspector"/);
   assert.match(html, /id="cockpit-workspace"/);

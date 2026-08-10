@@ -2147,7 +2147,7 @@
     ).join("");
   }
 
-  function renderCommandRail(scenarioApplied, stateLabel) {
+  function renderTerminalControls(scenarioApplied, stateLabel) {
     const radarReport = lastAnomalyRadarReport || evaluateAnomalyRadarLocal();
     const alertCount = radarReport.active_alerts?.length ?? 0;
     const radarLabel = alertCount > 0 ? `⚠️ ${alertCount} Anomaly Alert${alertCount === 1 ? "" : "s"}` : "🟢 Radar Calm";
@@ -2156,13 +2156,9 @@
     const activePluginsCount = pluginReport.active_plugins?.length ?? 0;
 
     return `
-      <nav class="cockpit-rail" aria-label="Command rail">
-        <div class="rail-identity">
-          <p class="eyebrow">Local V0 Prototype</p>
-          <h1>Economic Mycelium</h1>
-          <p class="system-note research-boundary">Private macro stress research view &middot; sample data may be used &middot; no market-action guidance.</p>
-        </div>
-        <div class="rail-status" aria-label="Runtime and scenario state">
+      <div class="terminal-header__controls" aria-label="Terminal controls and research status">
+        <p class="terminal-header__context">Private macro stress research view &middot; sample data &middot; no market-action guidance.</p>
+        <div class="terminal-header__status" aria-label="Runtime and scenario state">
           <span
             class="status-chip status-chip--mode runtime-status runtime-status--primary"
             role="status"
@@ -2174,14 +2170,11 @@
           <span class="status-chip status-chip--desktop" id="desktop-status-chip">🖥️ Desktop Native</span>
           <span class="status-chip status-chip--stress">${stateLabel}</span>
         </div>
-        <div class="rail-commands">
+        <div class="terminal-header__actions">
           <button class="command-button command-button--primary primary" id="run-scenario" type="button" ${scenarioApplied ? "disabled" : ""}>Run Scenario</button>
           <button class="command-button command-button--quiet" id="reset-baseline" type="button" ${scenarioApplied ? "" : "disabled"}>Reset Baseline</button>
         </div>
-        <div class="rail-workspace-nav" aria-label="Workspace navigation">
-          ${renderRailWorkspaceButtons()}
-        </div>
-      </nav>
+      </div>
     `;
   }
 
@@ -2324,7 +2317,7 @@
     }
   }
 
-  function renderTerminalHeader(summary, organicMap) {
+  function renderTerminalHeader(summary, organicMap, scenarioApplied, stateLabel) {
     const healthPct = Math.max(0, Math.min(100, Math.round((1 - summary.averageStress) * 100)));
     const tier = getTelemetryTier(summary.averageStress);
     const tierLabel = tier === "calm" ? "Calm" : tier === "elevated" ? "Elevated" : "Material";
@@ -2334,6 +2327,7 @@
           <h1>ECONOMIC MYCELIUM</h1>
           <span>Macro Intelligence Terminal</span>
         </div>
+        ${renderTerminalControls(scenarioApplied, stateLabel)}
         <div class="terminal-header__stats">
           <div class="terminal-header__stat">
             <span class="terminal-header__stat-label">System Time (UTC)</span>
@@ -2553,12 +2547,11 @@
     };
 
     app.innerHTML = `
-      ${renderTerminalHeader(summary, organicMap)}
-      ${renderCommandRail(scenarioApplied, stateLabel)}
+      ${renderTerminalHeader(summary, organicMap, scenarioApplied, stateLabel)}
+      ${renderWorkspaceDock(workspacePanels)}
       <div class="cockpit-center">
         ${renderMapWorkspace(baselineGraph, event, stateLabel, currentStep, organicMap, changedSinceSelectedIds)}
         ${renderCurrentRunStrip(event, stateLabel, summary, organicMap)}
-        ${renderWorkspaceDock(workspacePanels)}
       </div>
       ${renderSelectionInspector(renderTelemetryRail(currentStep.nodes, scenarioView, summary, organicMap))}
     `;
@@ -3991,11 +3984,6 @@
 
     return `
       <svg class="edge-layer" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <defs>
-          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" class="arrow-head"></path>
-          </marker>
-        </defs>
         ${graph.edges
           .map((edge) => {
             if (visibleNodeIds && (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target))) {
@@ -4026,7 +4014,7 @@
             const key = `${edge.source}->${edge.target}`;
             const selected = key === selectedEdgeKey ? " selected" : "";
 
-            return `<path class="edge ${stressClass}${selected}" data-edge-key="${key}" d="${path}" style="stroke-width:${width}; opacity:${opacity}" marker-end="url(#arrow)" role="button" tabindex="0" aria-label="${mapEdge?.source?.label ?? edge.source} to ${mapEdge?.target?.label ?? edge.target}, ${mapEdge?.role === "traced" ? "traced transmission" : "no material traced transmission"}"></path>`;
+            return `<path class="edge ${stressClass}${selected}" data-edge-key="${key}" d="${path}" style="stroke-width:${width}; opacity:${opacity}" role="button" tabindex="0" aria-label="${mapEdge?.source?.label ?? edge.source} to ${mapEdge?.target?.label ?? edge.target}, ${mapEdge?.role === "traced" ? "traced transmission" : "no material traced transmission"}"></path>`;
           })
           .join("")}
       </svg>

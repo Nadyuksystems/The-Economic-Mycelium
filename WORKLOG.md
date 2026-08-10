@@ -2,6 +2,37 @@
 
 ## 2026-08-09 America/Phoenix
 
+### Terminal Region Swap: Top Controls, Left Workspace
+
+Status: complete; the user authorized publishing and merge after reviewing the live result.
+
+Implemented:
+- Moved the former command-rail runtime/status chips, research context, and Run/Reset controls into the dark terminal header, making it the unified control-and-information bar.
+- Moved the existing Scenario, Ingest, History, and Trace dock into the former left-rail position. At desktop widths its tab list is vertical and the active panel owns the left-column scroll.
+- Simplified the center column to map controls, the Organic Stress Map, and the compact current-run summary. The telemetry/selected-item inspector remains in the right column with its independent detail scroll.
+- Preserved all IDs, event bindings, workspace navigation, draft persistence, scenario execution, Local fallback behavior, map edge/node access, and data derivations.
+
+Verification:
+- `npm.cmd test` passed: 108 JavaScript and 151 backend tests. `node --check src/app.js` and `git diff --check` passed.
+- Updated cockpit and composition assertions cover the top controls, left workspace placement, central map grid, vertical desktop workspace tabs, and preserved behavior.
+- The user-provided screenshot confirms the prior arrowhead simplification. A fresh desktop check remains needed for this larger region swap because the local browser runner is unavailable.
+
+## 2026-08-09 America/Phoenix
+
+### Causal Edge Direction Simplification
+
+Status: open pending a fresh visual check in a browser that can load the workspace.
+
+Implemented:
+- Removed the shared SVG marker and `marker-end` attribute that painted large gray arrowheads across the Organic Stress Map.
+- Kept animated dashed traced tendrils, causal role colors, contribution-scaled line widths, selection, keyboard access, and explanatory edge labels intact. Direction now comes from the animation rather than decorative arrowheads.
+
+Verification:
+- `node --test tests/organicStressMap.test.ts` passed all 4 tests.
+- `node --check src/app.js` and `git diff --check` passed. The focused regression assertion requires the map renderer and stylesheet to remain free of SVG arrow markers.
+
+## 2026-08-09 America/Phoenix
+
 ### Desktop Workspace Readability Follow-up
 
 Status: complete.

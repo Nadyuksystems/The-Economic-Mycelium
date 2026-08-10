@@ -31,18 +31,16 @@ test("runtime mode has one primary passive status and one subordinate visual dup
   assert.match(stylesSource, /\.mode-chip\.runtime-status--secondary \{[\s\S]*?border: 0;[\s\S]*?opacity: 0\.72;/);
 });
 
-test("desktop composition prioritizes the map and keeps existing bottom instrumentation compact", () => {
+test("desktop composition puts controls on top, workspace left, and keeps the map central", () => {
   assert.match(
     stylesSource,
     /grid-template-columns: minmax\(168px, 196px\) minmax\(520px, 1fr\) minmax\(310px, 340px\);/
   );
-  assert.match(
-    stylesSource,
-    /grid-template-rows: auto minmax\(0, 1fr\) auto minmax\(220px, clamp\(220px, 28vh, 320px\)\);/
-  );
-  assert.match(stylesSource, /\.workspace-body \{[\s\S]*?padding: var\(--space-2\) var\(--space-3\);/);
-  assert.match(stylesSource, /\.cockpit-rail,[\s\S]*?\.cockpit-inspector \{[\s\S]*?height: 100%;/);
-  assert.match(stylesSource, /\.workspace-body \{[\s\S]*?scrollbar-gutter: stable;/);
+  assert.match(appSource, /class="terminal-header__controls"/);
+  assert.match(appSource, /\$\{renderWorkspaceDock\(workspacePanels\)\}\s*<div class="cockpit-center">/);
+  assert.match(stylesSource, /\.workspace-dock \{[\s\S]*?grid-column: 1;/);
+  assert.match(stylesSource, /\.cockpit-center \{[\s\S]*?grid-column: 2;[\s\S]*?grid-template-rows: auto minmax\(0, 1fr\) auto;/);
+  assert.match(stylesSource, /\.workspace-tabs \{[\s\S]*?flex-direction: column;/);
 });
 
 test("narrow composition retains map-first ordering and bounded selected-detail scrolling", () => {
