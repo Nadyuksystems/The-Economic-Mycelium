@@ -3,6 +3,7 @@
 //! Zero Python dependencies in this module so the exact same numerical kernel
 //! compiles to both native Python extensions (PyO3 + rayon) and WebAssembly.
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 #[derive(Clone, Debug)]
@@ -267,8 +268,17 @@ pub fn run_batch_parallel(
         .collect();
 
     let shock_stride = n * 3;
+    #[cfg(feature = "parallel")]
     let results: Vec<Vec<f64>> = (0..batch_size)
         .into_par_iter()
+        .map(|b| {
+            let slice = &shock_batch[b * shock_stride..(b + 1) * shock_stride];
+            run_single_trajectory(params, cfg, slice, &base_hazards)
+        })
+        .collect();
+
+    #[cfg(not(feature = "parallel"))]
+    let results: Vec<Vec<f64>> = (0..batch_size)
         .map(|b| {
             let slice = &shock_batch[b * shock_stride..(b + 1) * shock_stride];
             run_single_trajectory(params, cfg, slice, &base_hazards)

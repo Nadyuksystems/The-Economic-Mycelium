@@ -768,9 +768,18 @@ class SpectralRegimeResponse(BaseModel):
     percolation_threshold: float | None = None
     has_feedback_cycles: bool
     top_cycle_edges: list[FeedbackCycleEdge] = Field(default_factory=list)
+    backend_engine: str | None = None
     boundary_notice: str = Field(
         default="Research stress view only. Spectral diagnostics measure network stability and feedback structure, not market forecasts or financial advice."
     )
+
+
+class PackSimulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    shock_node_id: str = "corridor_hormuz"
+    shock_magnitude: float = Field(default=0.80, ge=0.0, le=1.0)
+    steps: int = Field(default=4, ge=1, le=12)
 
 
 class MonteCarloReport(BaseModel):

@@ -3,19 +3,22 @@ name = "mycelium-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "High-performance Rust dynamical-systems & Monte Carlo kernel for Economic Mycelium (PyO3 + WASM ready)"
+description = "High-performance Rust dynamical-systems & Monte Carlo kernel for Economic Mycelium (PyO3 + WASM)"
 
 [lib]
 name = "_mycelium_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rayon = "1.10"
+rayon = { version = "1.10", optional = true }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py311"], optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
 
 [features]
-default = ["python"]
+default = ["python", "parallel"]
+parallel = ["dep:rayon"]
 python = ["dep:pyo3"]
+wasm = ["dep:wasm-bindgen"]
 
 [profile.release]
 opt-level = 3

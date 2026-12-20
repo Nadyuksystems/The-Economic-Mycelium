@@ -423,12 +423,83 @@ def get_packs_list() -> dict:
     return {"packs": list_available_packs()}
 
 
+@app.post("/packs/{pack_id}/simulate")
+def post_pack_simulate(pack_id: str, request: dict | None = None) -> dict:
+    """Run V2 coupled production-financial dynamics and spectral analysis on any I-O pack."""
+    from .contracts import EconomicEvent, EventShock, PackSimulationRequest
+    from .dynamics.solver import CoupledDynamicsConfig, get_dynamics_backend_name, run_coupled_dynamics
+    from .dynamics.spectral import analyze_spectral_regime
+    from .pack_loader import load_pack_operators
+
+    req = PackSimulationRequest(**(request or {}))
+    try:
+        ops = load_pack_operators(pack_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if req.shock_node_id not in ops.node_index:
+        raise HTTPException(status_code=400, detail=f"Node '{req.shock_node_id}' not found in pack '{pack_id}'.")
+
+    event = EconomicEvent(
+        id=f"pack-{pack_id}-{req.shock_node_id}",
+        label=f"Pack shock: {req.shock_node_id}",
+        origin=req.shock_node_id,
+        summary=f"V2 coupled shock ({req.shock_magnitude:.2f}) applied to {req.shock_node_id} in {pack_id}.",
+        description="Deterministic V2 coupled production-financial shock over declarative I-O pack.",
+        shocks=[EventShock(nodeId=req.shock_node_id, shock=req.shock_magnitude, delay=0, duration=2, note="Pack shock")],
+        confidence=0.9,
+    )
+    cfg = CoupledDynamicsConfig(steps=req.steps)
+    traj = run_coupled_dynamics(ops, event, cfg)
+    calm = run_coupled_dynamics(ops, event.model_copy(update={"shocks": []}), cfg)
+    spec = analyze_spectral_regime(ops, state_x=traj.states[-1], config=cfg)
+
+    nodes_out = []
+    for idx, nid in enumerate(ops.node_ids):
+        obs = round(float(traj.observable_stress[-1, idx]), 4)
+        base_obs = round(float(calm.observable_stress[-1, idx]), 4)
+        nodes_out.append(
+            {
+                "node_id": nid,
+                "stress": obs,
+                "delta": round(obs - base_obs, 4),
+                "supply_pressure": round(float(traj.states[-1, idx, 0]), 4),
+                "demand_pressure": round(float(traj.states[-1, idx, 1]), 4),
+                "financial_stress": round(float(traj.states[-1, idx, 2]), 4),
+                "buffer_health": round(float(traj.states[-1, idx, 3]), 4),
+                "stressed_icr": round(float(traj.icr_series[-1, idx]), 2),
+            }
+        )
+    nodes_out.sort(key=lambda item: item["delta"], reverse=True)
+
+    return {
+        "pack_id": pack_id,
+        "shock_node_id": req.shock_node_id,
+        "shock_magnitude": req.shock_magnitude,
+        "steps": req.steps,
+        "backend_engine": get_dynamics_backend_name(),
+        "spectral": {
+            "jacobian_spectral_radius": spec.jacobian_spectral_radius,
+            "regime": spec.regime,
+            "neumann_amplification": spec.neumann_amplification,
+            "ihara_nonbacktracking_radius": spec.ihara_nonbacktracking_radius,
+            "percolation_threshold": spec.percolation_threshold,
+            "has_feedback_cycles": spec.has_feedback_cycles,
+            "top_cycle_edges": [
+                {"source": s, "target": t, "centrality": c} for s, t, c in spec.top_cycle_edges
+            ],
+        },
+        "nodes": nodes_out,
+    }
+
+
 @app.get("/dynamics/spectral")
 def get_dynamics_spectral(lod: int = 0) -> dict:
     """V2 Coupled Dynamics: compute Jacobian spectral radius rho(J), regime classification,
     Neumann amplification, and Ihara non-backtracking Hashimoto cycle radius rho(B)."""
     from .contracts import FeedbackCycleEdge, SpectralNodeWeight, SpectralRegimeResponse
     from .dynamics.operators import build_operators_from_graph
+    from .dynamics.solver import get_dynamics_backend_name
     from .dynamics.spectral import analyze_spectral_regime
 
     graph = load_graph().filter_by_lod(lod)
@@ -447,4 +518,5 @@ def get_dynamics_spectral(lod: int = 0) -> dict:
         top_cycle_edges=[
             FeedbackCycleEdge(source=s, target=t, centrality=c) for s, t, c in report.top_cycle_edges
         ],
+        backend_engine=get_dynamics_backend_name(),
     ).model_dump()

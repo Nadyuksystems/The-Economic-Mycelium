@@ -3243,3 +3243,34 @@ tr.universal-pressure-point {
 
 
 
+
+/* V2 Dynamics & Global I-O Pack Simulator */
+.global-pack-simulator {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.v2-control-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.global-pack-table {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+
+.global-pack-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.7fr;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.12);
+}

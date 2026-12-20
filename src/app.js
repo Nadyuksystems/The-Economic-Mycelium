@@ -241,6 +241,24 @@
   let comparisonMatrixSelection = new Set();
   let scenarioMatrixRunIds = null;
   let scenarioMatrixMessage = null;
+  let activeDynamicsEngine = "v2_coupled";
+  let lastSpectralReport = null;
+  let selectedGlobalPackNode = "corridor_hormuz";
+  let globalPackShockMag = 0.80;
+  let lastGlobalPackSim = null;
+  let isRunningGlobalPack = false;
+
+  async function refreshSpectralReport() {
+    if (activeRuntimeMode !== BACKEND_MODE) {
+      lastSpectralReport = null;
+      return;
+    }
+    try {
+      lastSpectralReport = await fetchBackendJson(`/dynamics/spectral?lod=${currentLod}`);
+    } catch {
+      lastSpectralReport = null;
+    }
+  }
 
   async function boot() {
     if (!app) {
@@ -259,6 +277,7 @@
     activeEvent = normalizeEvent(data.event);
     validateScenarioInput(activeGraph, activeEvent);
     await refreshFreshnessReport();
+    await refreshSpectralReport();
 
     if (data.scenarioResult) {
       renderScenarioResult(data.scenarioResult);
@@ -458,9 +477,13 @@
   }
 
   function buildScenarioRunPayload() {
-    return hasManualInputs(manualInputs)
+    const base = hasManualInputs(manualInputs)
       ? { manual_inputs: manualInputs }
       : { event_id: selectedEventId };
+    return {
+      ...base,
+      options: { engine_version: activeDynamicsEngine }
+    };
   }
 
   function buildManualScenarioEvent(inputs) {
@@ -1642,6 +1665,70 @@
         ${renderAccordion("manual", "Manual inputs", renderManualInputControls(scenarioApplied), cockpitUiState.scenarioAccordion === "manual")}
         ${renderAccordion("matrix", "Shock Matrix Builder", renderShockMatrixBuilder(scenarioApplied), cockpitUiState.scenarioAccordion === "matrix")}
         ${renderAccordion("montecarlo", "Monte Carlo Simulation", renderMonteCarloControl() + renderMonteCarloResultPanel(), cockpitUiState.scenarioAccordion === "montecarlo")}
+        ${renderAccordion("globalpack", "V2 Dynamics & Global I-O Pack", renderGlobalPackSimulator(), cockpitUiState.scenarioAccordion === "globalpack")}
+      </div>
+    `;
+  }
+
+  function renderGlobalPackSimulator() {
+    const chokepoints = [
+      ["corridor_hormuz", "Strait of Hormuz (Energy Chokepoint)"],
+      ["corridor_malacca", "Strait of Malacca (Asia Trade)"],
+      ["corridor_suez", "Suez Canal Corridor"],
+      ["corridor_panama", "Panama Canal Corridor"],
+      ["sec_semiconductors", "Global Semiconductors (Low-sigma)"],
+      ["fin_usd_funding", "Global USD Funding & Rates"],
+      ["bloc_eu", "Eurozone Macro Bloc"],
+      ["bloc_east_asia", "East Asia Manufacturing Bloc"]
+    ];
+    const simNodes = lastGlobalPackSim?.nodes?.slice(0, 6) || [];
+    return `
+      <div class="global-pack-simulator" aria-label="V2 Dynamics and Global I-O Pack Simulator">
+        <p class="manual-inputs-title">Solver Engine &amp; Global I-O Pack <span>OECD ICIO Starter</span></p>
+        <div class="v2-control-row">
+          <label for="dynamics-engine-select">Graph Solver Engine</label>
+          <select id="dynamics-engine-select" class="scenario-select">
+            <option value="v2_coupled" ${activeDynamicsEngine === "v2_coupled" ? "selected" : ""}>V2 Coupled (CES + Ghosh + ICR)</option>
+            <option value="v1_legacy" ${activeDynamicsEngine === "v1_legacy" ? "selected" : ""}>V1 Legacy Linear Clamped</option>
+          </select>
+        </div>
+        <div class="v2-control-row">
+          <label for="global-pack-node-select">Global Shock Origin (global-oecd-icio)</label>
+          <select id="global-pack-node-select" class="scenario-select">
+            ${chokepoints
+              .map(([id, label]) => `<option value="${id}" ${selectedGlobalPackNode === id ? "selected" : ""}>${escapeHtml(label)}</option>`)
+              .join("")}
+          </select>
+        </div>
+        <div class="v2-control-row">
+          <label for="global-pack-mag-slider">Shock Magnitude: <strong id="global-pack-mag-val">${globalPackShockMag.toFixed(2)}</strong></label>
+          <input id="global-pack-mag-slider" type="range" min="0.10" max="1.00" step="0.05" value="${globalPackShockMag}" />
+        </div>
+        <button class="command-button command-button--primary" id="run-global-pack-btn" type="button" ${isRunningGlobalPack ? "disabled" : ""}>
+          ${isRunningGlobalPack ? "Simulating Global I-O..." : "Run Global I-O Shock"}
+        </button>
+        ${
+          lastGlobalPackSim
+            ? `
+          <div class="global-pack-results" id="global-pack-results">
+            <p class="telemetry-spi__note">Kernel: <strong>${escapeHtml(lastGlobalPackSim.backend_engine || "local")}</strong> &middot; &rho;(J) = ${lastGlobalPackSim.spectral?.jacobian_spectral_radius ?? "n/a"} &middot; Ihara &rho;(B) = ${lastGlobalPackSim.spectral?.ihara_nonbacktracking_radius ?? "n/a"}</p>
+            <div class="global-pack-table">
+              ${simNodes
+                .map(
+                  (row) => `
+                <div class="global-pack-row">
+                  <span>${escapeHtml(row.node_id)}</span>
+                  <span>${row.stress.toFixed(2)} (${row.delta >= 0 ? "+" : ""}${row.delta.toFixed(2)})</span>
+                  <span>ICR ${row.stressed_icr}x</span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+        `
+            : `<p class="telemetry-spi__note">Runs coupled CES bottleneck + Ghosh demand-pull + ICR financial accelerator across 16 global blocs &amp; maritime straits.</p>`
+        }
       </div>
     `;
   }
@@ -2132,6 +2219,7 @@
         activeEvent = normalizeEvent(result.event);
         renderScenarioResult(result.scenario);
         await refreshFreshnessReport();
+    await refreshSpectralReport();
       } else {
         runFixturePackLocal();
       }
@@ -2720,8 +2808,40 @@
           </div>
           <p class="telemetry-spi__note">Relative stress exposure per cluster in this run &middot; not investment guidance.</p>
         </section>
+        ${renderSpectralTelemetrySection()}
         ${renderPackTelemetrySection()}
       </div>
+    `;
+  }
+
+  function renderSpectralTelemetrySection() {
+    const spec = lastSpectralReport;
+    const regimeText = spec ? titleCase(String(spec.regime || "").replace(/_/g, " ")) : "Offline / Local V2";
+    const rhoJ = spec ? spec.jacobian_spectral_radius.toFixed(3) : "—";
+    const rhoB = spec ? spec.ihara_nonbacktracking_radius.toFixed(3) : "—";
+    const kernelText = spec?.backend_engine || (window.EconomicMyceliumDynamicsV2 ? "Local JS V2 Mirror" : "Local Fallback");
+    const topCycle = spec?.top_cycle_edges?.[0]
+      ? `${spec.top_cycle_edges[0].source} -> ${spec.top_cycle_edges[0].target}`
+      : "No active multi-node cycle";
+    return `
+        <section class="telemetry-rail__section" aria-labelledby="spectral-criticality-heading">
+          <h2 id="spectral-criticality-heading">Spectral Criticality &amp; Cycles</h2>
+          <div class="telemetry-pack">
+            <div class="telemetry-pack__row">
+              <span>Jacobian &rho;(J)</span>
+              <span>${escapeHtml(rhoJ)} &middot; ${escapeHtml(regimeText)}</span>
+            </div>
+            <div class="telemetry-pack__row">
+              <span>Ihara Non-Backtracking &rho;(B)</span>
+              <span>${escapeHtml(rhoB)}</span>
+            </div>
+            <div class="telemetry-pack__row">
+              <span>Top Feedback Edge</span>
+              <span>${escapeHtml(topCycle)}</span>
+            </div>
+          </div>
+          <p class="telemetry-spi__note">Kernel: ${escapeHtml(kernelText)} &middot; Network stability diagnostic, not a market forecast.</p>
+        </section>
     `;
   }
 
@@ -4574,6 +4694,26 @@
       if (display) display.textContent = `${(monteCarloVariance * 100).toFixed(0)}%`;
     });
 
+    document.querySelector("#dynamics-engine-select")?.addEventListener("change", (e) => {
+      activeDynamicsEngine = e.target.value === "v1_legacy" ? "v1_legacy" : "v2_coupled";
+    });
+
+    document.querySelector("#global-pack-node-select")?.addEventListener("change", (e) => {
+      selectedGlobalPackNode = e.target.value || "corridor_hormuz";
+    });
+
+    document.querySelector("#global-pack-mag-slider")?.addEventListener("input", (e) => {
+      globalPackShockMag = parseFloat(e.target.value) || 0.80;
+      const display = document.querySelector("#global-pack-mag-val");
+      if (display) display.textContent = globalPackShockMag.toFixed(2);
+    });
+
+    document.querySelector("#run-global-pack-btn")?.addEventListener("click", () => {
+      runGlobalPackSimulation().catch((error) => {
+        renderError(error instanceof Error ? error.message : "Failed to run Global I-O Pack simulation");
+      });
+    });
+
     document.querySelector("#reload-plugins-btn")?.addEventListener("click", () => {
       runPluginReload().catch((error) => {
         renderError(error instanceof Error ? error.message : "Failed to reload plugins");
@@ -4638,6 +4778,37 @@
       cockpitUiState.activeWorkspace = "scenario";
       cockpitUiState.scenarioAccordion = "montecarlo";
       rerenderCockpitNavigation("#run-monte-carlo-btn");
+    }
+  }
+
+  async function runGlobalPackSimulation() {
+    isRunningGlobalPack = true;
+    rerenderCockpitNavigation("#run-global-pack-btn");
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        lastGlobalPackSim = await fetchBackendJson("/packs/global-oecd-icio/simulate", {
+          method: "POST",
+          body: JSON.stringify({
+            shock_node_id: selectedGlobalPackNode,
+            shock_magnitude: globalPackShockMag,
+            steps: 4
+          })
+        });
+      } else {
+        lastGlobalPackSim = {
+          pack_id: "global-oecd-icio",
+          backend_engine: "Local Fallback (Backend offline)",
+          spectral: { jacobian_spectral_radius: "offline", ihara_nonbacktracking_radius: "offline" },
+          nodes: [
+            { node_id: selectedGlobalPackNode, stress: globalPackShockMag, delta: globalPackShockMag, stressed_icr: 2.8 }
+          ]
+        };
+      }
+    } finally {
+      isRunningGlobalPack = false;
+      cockpitUiState.activeWorkspace = "scenario";
+      cockpitUiState.scenarioAccordion = "globalpack";
+      rerenderCockpitNavigation("#run-global-pack-btn");
     }
   }
 

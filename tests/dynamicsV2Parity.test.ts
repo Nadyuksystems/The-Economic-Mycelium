@@ -40,3 +40,13 @@ test("V2 JS dynamics fallback mirror propagates supply shock smoothly inside [0,
   const energyCalm = calm.finalNodes.find((n: any) => n.id === "energy");
   assert.ok(energyShocked.stress > energyCalm.stress + 0.05, "Expected downstream energy stress rise");
 });
+
+test("Cockpit UI wires V2 dynamics engine selector, Spectral Criticality card, and Global I-O Pack Simulator", () => {
+  const appSrc = fs.readFileSync(path.resolve("src/app.js"), "utf8");
+  const htmlSrc = fs.readFileSync(path.resolve("index.html"), "utf8");
+  assert.ok(htmlSrc.includes("dynamicsEngine.js"), "index.html should load dynamicsEngine.js");
+  assert.ok(appSrc.includes("renderSpectralTelemetrySection"), "app.js should render Spectral Criticality card");
+  assert.ok(appSrc.includes("renderGlobalPackSimulator"), "app.js should render Global I-O Pack Simulator");
+  assert.ok(appSrc.includes("/packs/global-oecd-icio/simulate"), "app.js should call global pack simulation route");
+  assert.ok(appSrc.includes("/dynamics/spectral"), "app.js should fetch spectral criticality metrics");
+});

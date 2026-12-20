@@ -204,6 +204,25 @@ class DynamicsV2MathInvariantsTest(unittest.TestCase):
         self.assertIn(body["regime"], ("absorptive", "fragile_critical", "supercritical_cascade"))
         self.assertGreaterEqual(body["jacobian_spectral_radius"], 0.0)
         self.assertGreaterEqual(body["ihara_nonbacktracking_radius"], 0.0)
+        self.assertTrue(body.get("backend_engine"))
+
+    def test_api_global_pack_list_and_simulate_endpoint(self) -> None:
+        client = TestClient(app)
+        list_resp = client.get("/packs/list")
+        self.assertEqual(list_resp.status_code, 200)
+        pack_ids = [p["pack_id"] for p in list_resp.json()["packs"]]
+        self.assertIn("global-oecd-icio", pack_ids)
+
+        sim_resp = client.post(
+            "/packs/global-oecd-icio/simulate",
+            json={"shock_node_id": "corridor_hormuz", "shock_magnitude": 0.85, "steps": 4},
+        )
+        self.assertEqual(sim_resp.status_code, 200)
+        body = sim_resp.json()
+        self.assertEqual(body["pack_id"], "global-oecd-icio")
+        self.assertEqual(len(body["nodes"]), 16)
+        self.assertTrue(body["spectral"]["has_feedback_cycles"])
+        self.assertGreater(body["nodes"][0]["delta"], 0.05)
 
     def test_rust_core_matches_numpy_solver_to_machine_precision(self) -> None:
         from backend.dynamics.solver import _try_import_rust_core, run_coupled_dynamics_batch
