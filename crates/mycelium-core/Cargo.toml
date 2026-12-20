@@ -1,0 +1,23 @@
+[package]
+name = "mycelium-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "High-performance Rust dynamical-systems & Monte Carlo kernel for Economic Mycelium (PyO3 + WASM ready)"
+
+[lib]
+name = "_mycelium_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rayon = "1.10"
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py311"], optional = true }
+
+[features]
+default = ["python"]
+python = ["dep:pyo3"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

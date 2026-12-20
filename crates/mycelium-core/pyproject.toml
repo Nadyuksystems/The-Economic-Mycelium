@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "mycelium-core"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Compiled Rust dynamical-systems kernel for Economic Mycelium"
+
+[tool.maturin]
+module-name = "_mycelium_core"
+features = ["python"]

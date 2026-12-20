@@ -205,6 +205,22 @@ class DynamicsV2MathInvariantsTest(unittest.TestCase):
         self.assertGreaterEqual(body["jacobian_spectral_radius"], 0.0)
         self.assertGreaterEqual(body["ihara_nonbacktracking_radius"], 0.0)
 
+    def test_rust_core_matches_numpy_solver_to_machine_precision(self) -> None:
+        from backend.dynamics.solver import _try_import_rust_core, run_coupled_dynamics_batch
+
+        if _try_import_rust_core() is None:
+            self.skipTest("_mycelium_core Rust extension not built in this environment")
+
+        ops = load_pack_operators("global-oecd-icio")
+        rng = np.random.default_rng(42)
+        n = len(ops.node_ids)
+        shock_batch = rng.uniform(0.0, 0.75, size=(64, n, 3))
+        cfg = CoupledDynamicsConfig(steps=4)
+
+        rust_out = run_coupled_dynamics_batch(ops, shock_batch, cfg, use_rust=True)
+        numpy_out = run_coupled_dynamics_batch(ops, shock_batch, cfg, use_rust=False)
+        np.testing.assert_allclose(rust_out, numpy_out, atol=1e-11, rtol=1e-11)
+
 
 if __name__ == "__main__":
     unittest.main()

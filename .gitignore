@@ -21,3 +21,10 @@ renders/
 blender/*.blend
 blender/*.blend[0-9]
 blender/*.mp4
+
+# Rust build artifacts
+target/
+crates/**/target/
+*.pyd
+*.so
+

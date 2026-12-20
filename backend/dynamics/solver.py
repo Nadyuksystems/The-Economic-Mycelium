@@ -384,14 +384,33 @@ def run_coupled_dynamics(
     )
 
 
+def _try_import_rust_core():
+    try:
+        import _mycelium_core  # type: ignore[import-not-found]
+        return _mycelium_core
+    except ImportError:
+        return None
+
+
+def get_dynamics_backend_name() -> str:
+    rust_mod = _try_import_rust_core()
+    if rust_mod is not None:
+        return str(rust_mod.backend_info())
+    return "numpy (vectorized Python fallback)"
+
+
 def run_coupled_dynamics_batch(
     ops: NetworkOperators,
     shock_batch: np.ndarray,
     config: CoupledDynamicsConfig | None = None,
     *,
     sigma_batch: np.ndarray | None = None,
+    use_rust: bool | None = None,
 ) -> np.ndarray:
     """Vectorized batch solver returning final observable stress of shape (B, N).
+
+    Automatically dispatches to the compiled Rust + rayon `_mycelium_core` extension
+    when installed (and `sigma_batch is None`), falling back seamlessly to NumPy.
 
     Parameters
     ----------
@@ -403,6 +422,50 @@ def run_coupled_dynamics_batch(
     b_size, n, _ = shock_batch.shape
 
     x0 = _initial_latent_state(ops, cfg)
+
+    rust_mod = _try_import_rust_core() if (use_rust is not False and sigma_batch is None) else None
+    if rust_mod is not None:
+        flat = rust_mod.run_coupled_batch_rs(
+            n,
+            b_size,
+            steps,
+            np.ascontiguousarray(ops.a_tilde, dtype=np.float64).ravel().tolist(),
+            np.ascontiguousarray(ops.g_alloc, dtype=np.float64).ravel().tolist(),
+            np.ascontiguousarray(ops.sign_matrix, dtype=np.float64).ravel().tolist(),
+            np.ascontiguousarray(ops.delay_matrix, dtype=np.int32).ravel().tolist(),
+            np.ascontiguousarray(ops.sigma, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.buffer_regen, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.buffer_deplete, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.decay_sup, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.decay_dem, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.decay_fin, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.icr_base, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.rollover_1y, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.avg_coupon, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.leverage, dtype=np.float64).tolist(),
+            np.ascontiguousarray(ops.credit_weight, dtype=np.float64).tolist(),
+            [1 if flag else 0 for flag in ops.is_financial_hub],
+            np.ascontiguousarray(x0, dtype=np.float64).ravel().tolist(),
+            np.ascontiguousarray(shock_batch, dtype=np.float64).ravel().tolist(),
+            float(cfg.supply_gain),
+            float(cfg.demand_gain),
+            float(cfg.financial_to_supply_coupling),
+            float(cfg.supply_to_demand_spillover),
+            float(cfg.financial_feedback_gain),
+            float(cfg.buffer_shield_weight),
+            float(cfg.softplus_beta),
+            float(cfg.ebitda_erosion_beta),
+            float(cfg.ebitda_supply_weight),
+            float(cfg.icr_threshold),
+            float(cfg.icr_hazard_steepness),
+            float(cfg.icr_hazard_weight),
+            float(cfg.rate_to_spread_scale),
+            float(cfg.w_sup),
+            float(cfg.w_dem),
+            float(cfg.w_fin),
+        )
+        return np.asarray(flat, dtype=np.float64).reshape(b_size, n)
+
     history = np.zeros((steps + 1, b_size, n, 4), dtype=np.float64)
     history[0] = x0[None, :, :]
     zero_shock = np.zeros_like(shock_batch)
