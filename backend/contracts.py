@@ -216,6 +216,7 @@ class PropagationOptions(BaseModel):
     decay: float = Field(default=0.92, ge=0, le=1)
     sensitivity: float = Field(default=0.4, ge=0)
     steps: int = Field(default=2, ge=0, le=12)
+    engine_version: Literal["v1_legacy", "v2_coupled"] = "v1_legacy"
 
 
 class ManualScenarioInputs(BaseModel):
@@ -727,15 +728,49 @@ class MonteCarloNodeDistribution(BaseModel):
     p95_stress: float
     std_dev: float
     var_95: float
+    cvar_95: float | None = None
 
 
 class MonteCarloRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    iterations: int = Field(default=500, ge=10, le=5000)
+    iterations: int = Field(default=500, ge=10, le=10000)
     manual_inputs: ManualScenarioInputs | None = Field(default=None)
     shock_variance: float = Field(default=0.15, ge=0.01, le=0.50)
     confidence_level: float = Field(default=0.95, ge=0.80, le=0.99)
+    engine_version: Literal["v1_legacy", "v2_coupled"] = "v2_coupled"
+    degrees_of_freedom: float = Field(default=4.0, ge=2.1, le=30.0)
+
+
+class SpectralNodeWeight(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str
+    weight: float
+
+
+class FeedbackCycleEdge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    target: str
+    centrality: float
+
+
+class SpectralRegimeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    jacobian_spectral_radius: float
+    regime: Literal["absorptive", "fragile_critical", "supercritical_cascade"]
+    neumann_amplification: float | None = None
+    top_amplifying_nodes: list[SpectralNodeWeight] = Field(default_factory=list)
+    ihara_nonbacktracking_radius: float
+    percolation_threshold: float | None = None
+    has_feedback_cycles: bool
+    top_cycle_edges: list[FeedbackCycleEdge] = Field(default_factory=list)
+    boundary_notice: str = Field(
+        default="Research stress view only. Spectral diagnostics measure network stability and feedback structure, not market forecasts or financial advice."
+    )
 
 
 class MonteCarloReport(BaseModel):

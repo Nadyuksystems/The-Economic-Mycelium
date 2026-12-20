@@ -78,6 +78,17 @@ class FreshnessMonitorTests(unittest.TestCase):
         self.assertIn("evaluated_at", data)
         self.assertIn(data["overall_health"], ["healthy", "degraded", "critical"])
         self.assertEqual(len(data["sources"]), 12)
+        # Without vintage observations the route must not fabricate Fresh.
+        self.assertEqual(data["fresh_count"] + data["unobserved_count"]
+                         + data["warning_count"] + data["critical_count"], 12)
+
+    def test_default_evaluation_is_unobserved_without_dates(self):
+        report = evaluate_registry_freshness(
+            self.registry, eval_date=FIXED_REF_TIME
+        )
+        self.assertEqual(report.unobserved_count, 12)
+        self.assertEqual(report.fresh_count, 0)
+        self.assertEqual(report.overall_health, "critical")
 
 
 if __name__ == "__main__":

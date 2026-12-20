@@ -32,6 +32,9 @@ test("app.js renders a telemetry rail (Stress Propagation Index + Sector Exposur
   assert.match(appSource, /Sector Exposure/);
   assert.match(appSource, /Not a market signal/);
   assert.match(appSource, /not investment guidance/);
+  assert.match(appSource, /function summarizePackByProvider\(/);
+  assert.match(appSource, /Registered Pack/);
+  assert.match(appSource, /not capital flows or market action/);
 });
 
 test("renderSelectionInspector embeds the telemetry rail inside the existing inspector aside (no new grid column)", () => {

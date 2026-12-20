@@ -1,0 +1,30 @@
+{
+  "pack_id": "global-oecd-icio",
+  "name": "Global Macro-Bloc & Maritime Chokepoint I-O Starter Pack",
+  "version": "1.0.0",
+  "license": "MIT",
+  "provenance": {
+    "source_type": "calibrated_starter",
+    "reference_framework": "OECD Inter-Country Input-Output (ICIO) Tables & UNCTAD Maritime Review",
+    "notes": "Stylized multi-bloc global I-O flow matrix calibrated to macro trade & chokepoint structure for zero-key offline reproducibility. Full 76-country x 45-industry OECD ICIO CSV ingestion is supported via the same Z/Y schema."
+  },
+  "io_flows_file": "io_flows.json",
+  "nodes": [
+    {"id": "bloc_na", "label": "North America", "type": "macro", "cluster": "regional_blocs", "sigma": 0.70, "icr_base": 4.6},
+    {"id": "bloc_eu", "label": "Eurozone", "type": "macro", "cluster": "regional_blocs", "sigma": 0.65, "icr_base": 4.0},
+    {"id": "bloc_east_asia", "label": "East Asia Manufacturing", "type": "macro", "cluster": "regional_blocs", "sigma": 0.45, "icr_base": 3.8},
+    {"id": "bloc_asean_india", "label": "ASEAN & India", "type": "macro", "cluster": "regional_blocs", "sigma": 0.55, "icr_base": 3.5},
+    {"id": "bloc_latam", "label": "Latin America", "type": "macro", "cluster": "regional_blocs", "sigma": 0.60, "icr_base": 3.1},
+    {"id": "bloc_mena_energy", "label": "MENA Energy Exporters", "type": "commodity", "cluster": "energy_commodities", "sigma": 0.35, "icr_base": 4.8},
+    {"id": "sec_semiconductors", "label": "Global Semiconductors", "type": "sector", "cluster": "critical_inputs", "sigma": 0.20, "icr_base": 6.2},
+    {"id": "sec_energy_refining", "label": "Global Energy & Refining", "type": "commodity", "cluster": "energy_commodities", "sigma": 0.30, "icr_base": 3.4},
+    {"id": "sec_industrial_mfg", "label": "Global Industrial Mfg", "type": "sector", "cluster": "real_economy", "sigma": 0.40, "icr_base": 3.3},
+    {"id": "sec_agri_fertilizer", "label": "Agri & Fertilizers", "type": "commodity", "cluster": "energy_commodities", "sigma": 0.35, "icr_base": 3.9},
+    {"id": "corridor_hormuz", "label": "Strait of Hormuz", "type": "corridor", "cluster": "maritime_chokepoints", "sigma": 0.18, "icr_base": 5.0},
+    {"id": "corridor_malacca", "label": "Strait of Malacca", "type": "corridor", "cluster": "maritime_chokepoints", "sigma": 0.20, "icr_base": 5.0},
+    {"id": "corridor_suez", "label": "Suez Canal Corridor", "type": "corridor", "cluster": "maritime_chokepoints", "sigma": 0.22, "icr_base": 5.0},
+    {"id": "corridor_panama", "label": "Panama Canal Corridor", "type": "corridor", "cluster": "maritime_chokepoints", "sigma": 0.25, "icr_base": 5.0},
+    {"id": "fin_usd_funding", "label": "Global USD Funding & Rates", "type": "policy", "cluster": "global_finance", "sigma": 0.70, "icr_base": 3.8},
+    {"id": "fin_sovereign_credit", "label": "Global Sovereign & Credit", "type": "financial", "cluster": "global_finance", "sigma": 0.65, "icr_base": 3.0}
+  ]
+}

@@ -39,8 +39,9 @@ class RegistryFreshnessReport(BaseModel):
     sources: list[SeriesFreshnessInfo]
 
 
-# Representative reference observation dates for offline fixture / default state evaluation
-_DEFAULT_FIXTURE_DATES = {
+# Representative observation dates for offline fixture demos / explicit test packs only.
+# Default evaluation uses an empty map (all UNOBSERVED) so the UI never fabricates Fresh.
+FIXTURE_OBSERVATION_DATES = {
     "FEDFUNDS": "2026-06-01",
     "DCOILWTICO": "2026-06-15",
     "MORTGAGE30US": "2026-06-18",
@@ -55,17 +56,46 @@ _DEFAULT_FIXTURE_DATES = {
     "CES0000000001": "2026-06-05",
 }
 
+# Back-compat alias for older imports/tests.
+_DEFAULT_FIXTURE_DATES = FIXTURE_OBSERVATION_DATES
+
+
+def observation_dates_from_vintages(data_root=None) -> dict[str, str]:
+    """Return series_id -> max observation date from the local vintage store.
+
+    Series with no stored observations are omitted (treated as UNOBSERVED).
+    """
+    from pathlib import Path
+
+    from .vintage_store import VintageStore
+
+    root = Path(data_root) if data_root is not None else Path(__file__).resolve().parents[1] / "data"
+    store = VintageStore(root / "db" / "mycelium_vintages.db")
+    store.seed_from_registry()
+    summary = store.get_all_vintages_summary()
+    dates: dict[str, str] = {}
+    for entry in summary.get("series", []):
+        series_id = entry.get("series_id")
+        max_obs = entry.get("max_obs_date")
+        if series_id and max_obs:
+            dates[str(series_id)] = str(max_obs)
+    return dates
+
 
 def evaluate_registry_freshness(
     registry: SourceRegistry | None = None,
     eval_date: datetime | None = None,
     custom_dates: dict[str, str] | None = None,
 ) -> RegistryFreshnessReport:
-    """Evaluate SLA freshness for all enabled sources in the registry."""
+    """Evaluate SLA freshness for all enabled sources in the registry.
+
+    When custom_dates is omitted, every series is UNOBSERVED. Callers that want
+    fixture or vintage ages must pass them explicitly — never invent Fresh.
+    """
 
     reg = registry or load_source_registry()
-    ref_time = eval_date or datetime(2026, 6, 25, 12, 0, tzinfo=timezone.utc)
-    dates_map = custom_dates if custom_dates is not None else _DEFAULT_FIXTURE_DATES
+    ref_time = eval_date or datetime.now(timezone.utc)
+    dates_map = custom_dates if custom_dates is not None else {}
 
     infos: list[SeriesFreshnessInfo] = []
     fresh = 0

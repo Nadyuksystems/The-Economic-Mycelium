@@ -195,22 +195,22 @@ test("LOD controls re-render the existing map membership without changing scenar
 
   assert.ok(lod0, "expected the LOD 0 control");
   assert.ok(lod2, "expected the LOD 2 control");
-  assert.equal((getHtml().match(/class="node-button/g) ?? []).length, 42);
+  assert.equal((getHtml().match(/class="node-button/g) ?? []).length, 11);
 
-  await clickAndSettle(lod0);
+  await clickAndSettle(lod2);
   let html = getHtml();
-  assert.match(html, /class="lod-btn active" data-lod-level="0"/);
-  assert.equal((html.match(/class="node-button/g) ?? []).length, 11);
-  assert.match(html, />Scenario applied<|>Baseline</);
-
-  const rerenderedLod2 = document
-    .querySelectorAll("[data-lod-level]")
-    .find((element: any) => element.dataset.lodLevel === "2");
-  assert.ok(rerenderedLod2, "expected LOD 2 after the LOD 0 re-render");
-  await clickAndSettle(rerenderedLod2);
-  html = getHtml();
   assert.match(html, /class="lod-btn active" data-lod-level="2"/);
   assert.equal((html.match(/class="node-button/g) ?? []).length, 42);
+  assert.match(html, />Scenario applied<|>Baseline</);
+
+  const rerenderedLod0 = document
+    .querySelectorAll("[data-lod-level]")
+    .find((element: any) => element.dataset.lodLevel === "0");
+  assert.ok(rerenderedLod0, "expected LOD 0 after the LOD 2 re-render");
+  await clickAndSettle(rerenderedLod0);
+  html = getHtml();
+  assert.match(html, /class="lod-btn active" data-lod-level="0"/);
+  assert.equal((html.match(/class="node-button/g) ?? []).length, 11);
 });
 
 test("Scenario is the default active workspace and exactly one tab is aria-selected", async () => {

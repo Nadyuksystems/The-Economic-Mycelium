@@ -1,0 +1,17 @@
+{
+  "pack_id": "template-country-pack",
+  "name": "Template Regional Input-Output Pack",
+  "version": "0.1.0",
+  "license": "MIT",
+  "provenance": {
+    "source_type": "sample",
+    "reference_framework": "Replace with official national statistics agency (e.g., Eurostat, StatCan, INEGI, BoJ)",
+    "notes": "Starter template for GitHub contributors adding a regional or corridor I-O pack."
+  },
+  "io_flows_file": "io_flows.json",
+  "nodes": [
+    {"id": "central_bank", "label": "Central Bank Policy Rate", "type": "policy", "cluster": "monetary", "sigma": 0.75, "icr_base": 4.0},
+    {"id": "energy_grid", "label": "Domestic Energy & Grid", "type": "commodity", "cluster": "energy", "sigma": 0.30, "icr_base": 3.5},
+    {"id": "manufacturing", "label": "Core Manufacturing", "type": "sector", "cluster": "real_economy", "sigma": 0.40, "icr_base": 3.2}
+  ]
+}

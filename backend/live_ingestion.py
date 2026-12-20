@@ -7,11 +7,19 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from .bea_client import fetch_bea_observation_payload
+from .bls_client import fetch_bls_observation_payload
 from .contracts import EconomicGraph
 from .data_contracts import LatestGoodRecord, SourceRegistry
 from .fred_client import fetch_observation_payload
 from .fred_replay import FRED_ADAPTER_VERSION, FredReplayResult, replay_fred_snapshot
 from .ingestion_store import IngestionStore
+from .provider_replay import (
+    BEA_ADAPTER_VERSION,
+    BLS_ADAPTER_VERSION,
+    replay_bea_snapshot,
+    replay_bls_snapshot,
+)
 from .sample_data import load_graph
 from .snapshot_store import SnapshotStore
 from .source_registry import find_source, load_source_registry
@@ -31,23 +39,17 @@ class LiveFredIngestionResult(BaseModel):
     latest_good: LatestGoodRecord
 
 
-def ingest_live_fred(
-    series_id: str,
+def _persist_live_replay(
     *,
-    client: httpx.Client | None = None,
-    data_root: Path = DEFAULT_DATA_ROOT,
-    retrieved_at: datetime | None = None,
-    registry: SourceRegistry | None = None,
-    graph: EconomicGraph | None = None,
+    source,
+    payload: dict,
+    adapter_version: str,
+    replay_fn,
+    data_root: Path,
+    retrieved_at: datetime | None,
+    registry: SourceRegistry,
+    graph: EconomicGraph | None,
 ) -> LiveFredIngestionResult:
-    resolved_registry = registry or load_source_registry()
-    source = find_source(resolved_registry, "FRED", series_id)
-    if source is None:
-        raise UnregisteredLiveSeriesError(
-            f"FRED series '{series_id}' is not enabled in the V1 source registry."
-        )
-
-    payload = fetch_observation_payload(series_id, client=client)
     resolved_retrieved_at = retrieved_at or datetime.now(timezone.utc)
     if (
         resolved_retrieved_at.tzinfo is None
@@ -58,14 +60,14 @@ def ingest_live_fred(
     raw_store = SnapshotStore(data_root / "raw")
     raw_record = raw_store.write(
         source_id=source.source_id,
-        adapter_version=FRED_ADAPTER_VERSION,
+        adapter_version=adapter_version,
         retrieved_at=resolved_retrieved_at,
         payload=payload,
     )
-    replay = replay_fred_snapshot(
+    replay = replay_fn(
         store=raw_store,
         raw_record=raw_record,
-        registry=resolved_registry,
+        registry=registry,
         graph=graph or load_graph(),
         now=resolved_retrieved_at,
     )
@@ -102,4 +104,91 @@ def ingest_live_fred(
     )
 
     return LiveFredIngestionResult(replay=replay, latest_good=latest_good)
+
+
+def ingest_live_fred(
+    series_id: str,
+    *,
+    client: httpx.Client | None = None,
+    data_root: Path = DEFAULT_DATA_ROOT,
+    retrieved_at: datetime | None = None,
+    registry: SourceRegistry | None = None,
+    graph: EconomicGraph | None = None,
+) -> LiveFredIngestionResult:
+    resolved_registry = registry or load_source_registry()
+    source = find_source(resolved_registry, "FRED", series_id)
+    if source is None:
+        raise UnregisteredLiveSeriesError(
+            f"FRED series '{series_id}' is not enabled in the V1 source registry."
+        )
+
+    payload = fetch_observation_payload(series_id, client=client)
+    return _persist_live_replay(
+        source=source,
+        payload=payload,
+        adapter_version=FRED_ADAPTER_VERSION,
+        replay_fn=replay_fred_snapshot,
+        data_root=data_root,
+        retrieved_at=retrieved_at,
+        registry=resolved_registry,
+        graph=graph,
+    )
+
+
+def ingest_live_bea(
+    series_id: str,
+    *,
+    client: httpx.Client | None = None,
+    data_root: Path = DEFAULT_DATA_ROOT,
+    retrieved_at: datetime | None = None,
+    registry: SourceRegistry | None = None,
+    graph: EconomicGraph | None = None,
+) -> LiveFredIngestionResult:
+    resolved_registry = registry or load_source_registry()
+    source = find_source(resolved_registry, "BEA", series_id)
+    if source is None:
+        raise UnregisteredLiveSeriesError(
+            f"BEA series '{series_id}' is not enabled in the V1 source registry."
+        )
+
+    payload = fetch_bea_observation_payload(series_id, client=client)
+    return _persist_live_replay(
+        source=source,
+        payload=payload,
+        adapter_version=BEA_ADAPTER_VERSION,
+        replay_fn=replay_bea_snapshot,
+        data_root=data_root,
+        retrieved_at=retrieved_at,
+        registry=resolved_registry,
+        graph=graph,
+    )
+
+
+def ingest_live_bls(
+    series_id: str,
+    *,
+    client: httpx.Client | None = None,
+    data_root: Path = DEFAULT_DATA_ROOT,
+    retrieved_at: datetime | None = None,
+    registry: SourceRegistry | None = None,
+    graph: EconomicGraph | None = None,
+) -> LiveFredIngestionResult:
+    resolved_registry = registry or load_source_registry()
+    source = find_source(resolved_registry, "BLS", series_id)
+    if source is None:
+        raise UnregisteredLiveSeriesError(
+            f"BLS series '{series_id}' is not enabled in the V1 source registry."
+        )
+
+    payload = fetch_bls_observation_payload(series_id, client=client)
+    return _persist_live_replay(
+        source=source,
+        payload=payload,
+        adapter_version=BLS_ADAPTER_VERSION,
+        replay_fn=replay_bls_snapshot,
+        data_root=data_root,
+        retrieved_at=retrieved_at,
+        registry=resolved_registry,
+        graph=graph,
+    )
 

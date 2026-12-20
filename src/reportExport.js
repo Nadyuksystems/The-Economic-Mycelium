@@ -18,8 +18,8 @@
     "Manual event ingestion uses deterministic keyword-mapping rules, not natural-language understanding.",
     "Confidence values represent model confidence or mapping confidence, not certainty.",
     "Modeled causal relationships shown in this report are analytical hypotheses, not verified real-world causation.",
-    "The system does not currently use live macroeconomic data.",
-    "The system does not currently use LLM analysis.",
+    "When provenance is labeled live, shocks were derived from latest-known-good official snapshots available locally at run time; otherwise sample or fixture data was used.",
+    "Freshness summaries reflect local SLA audit state at report generation time and do not trigger new network fetches.",
     "This report does not constitute investment, legal, accounting, tax, or policy advice.",
     "This report must not be used as an instruction to buy, sell, or hold a security."
   ];
@@ -510,7 +510,15 @@
           run.executionMode === "backend" ? "Backend" : run.executionMode === "local_fallback" ? "Local fallback" : null,
         run_timestamp: run.timestamp ?? null,
         generated_at: generatedAt,
-        version_label: REPORT_VERSION_LABEL
+        version_label: REPORT_VERSION_LABEL,
+        provenance_label: run.provenanceLabel
+          ?? (Array.isArray(run.event?.source_provenance) && run.event.source_provenance.length
+            ? "evidence-backed"
+            : "sample"),
+        freshness_summary: run.freshnessSnapshot
+          ? `${run.freshnessSnapshot.fresh_count ?? 0}/${run.freshnessSnapshot.total_sources ?? 0} fresh · health ${run.freshnessSnapshot.overall_health ?? "n/a"}`
+          : "Freshness not captured for this run",
+        research_boundary: "Not investment, trading, or market-action advice."
       },
       branding: {
         institution_title: branding?.institution_title || "The Economic Mycelium",
@@ -555,6 +563,9 @@
         <div class="report-meta-grid">
           ${renderMetaRow("Run identifier", header.run_id)}
           ${renderMetaRow("Execution mode", header.execution_mode)}
+          ${renderMetaRow("Provenance", header.provenance_label)}
+          ${renderMetaRow("Freshness at generation", header.freshness_summary)}
+          ${renderMetaRow("Research boundary", header.research_boundary)}
           ${renderMetaRow("Run timestamp", header.run_timestamp)}
           ${renderMetaRow("Report generated at", header.generated_at)}
           ${renderMetaRow("Version", header.version_label)}

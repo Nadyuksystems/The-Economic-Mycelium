@@ -195,6 +195,9 @@ def run_stress_propagation(
     event: EconomicEvent,
     options: PropagationOptions,
 ) -> StressPropagationResult:
+    if options.engine_version == "v2_coupled":
+        return _run_v2_coupled_propagation(graph, event, options)
+
     timeline = [
         TimelineStep(
             step=0,
@@ -894,6 +897,90 @@ def _get_direct_shock_for_step(
             total += shock.shock
 
     return total
+
+
+def _run_v2_coupled_propagation(
+    graph: EconomicGraph,
+    event: EconomicEvent,
+    options: PropagationOptions,
+) -> StressPropagationResult:
+    """Execute the V2 coupled 4-state production-financial dynamical solver and project
+    the trajectory onto the existing StressPropagationResult / CausalTrace contracts."""
+    from .dynamics.operators import build_operators_from_graph
+    from .dynamics.solver import CoupledDynamicsConfig, run_coupled_dynamics
+
+    ops = build_operators_from_graph(graph)
+    cfg = CoupledDynamicsConfig(steps=options.steps)
+    traj = run_coupled_dynamics(ops, event, cfg)
+
+    timeline: list[TimelineStep] = [
+        TimelineStep(
+            step=0,
+            label="Baseline",
+            nodes=graph.nodes,
+            edgeImpacts=[],
+        )
+    ]
+
+    for step in range(1, options.steps + 1):
+        step_nodes: list[EconomicNode] = []
+        for idx, base_node in enumerate(graph.nodes):
+            obs_s = float(traj.observable_stress[step, idx])
+            s_sup = float(traj.states[step, idx, 0])
+            s_dem = float(traj.states[step, idx, 1])
+            s_fin = float(traj.states[step, idx, 2])
+            buf = float(traj.states[step, idx, 3])
+            step_nodes.append(
+                base_node.model_copy(
+                    update={
+                        "stress": _round_score(_clamp_score(obs_s)),
+                        "liquidity": _round_score(_clamp_score(buf)),
+                        "credit_stress": _round_score(_clamp_score(math.tanh(s_fin))),
+                        "growth_pressure": _round_score(_clamp_score(math.tanh(s_dem))),
+                        "inflation_heat": _round_score(_clamp_score(math.tanh(s_sup))),
+                    }
+                )
+            )
+
+        step_edge_impacts: list[EdgeImpact] = []
+        for edge in graph.edges:
+            k = ops.node_index[edge.source]
+            i = ops.node_index[edge.target]
+            active = step >= edge.delay
+            flow = float(traj.edge_flows[step, k, i]) if active else 0.0
+            step_edge_impacts.append(
+                EdgeImpact(
+                    source=edge.source,
+                    target=edge.target,
+                    active=active,
+                    weightedNeighborStress=round(flow, 4),
+                    contribution=round(flow * cfg.supply_gain, 4),
+                    delay=edge.delay,
+                    relationship_type=edge.relationship_type,
+                    confidence=edge.confidence,
+                    explanation=edge.explanation,
+                )
+            )
+
+        timeline.append(
+            TimelineStep(
+                step=step,
+                label=f"Coupled dynamics wave {step}",
+                nodes=step_nodes,
+                edgeImpacts=step_edge_impacts,
+            )
+        )
+
+    final_nodes = timeline[-1].nodes
+    return StressPropagationResult(
+        finalGraph=EconomicGraph(
+            nodes=final_nodes,
+            edges=graph.edges,
+            provenance=graph.provenance,
+        ),
+        timeline=timeline,
+        options=options,
+    )
 
 
 def _clamp_score(value: float) -> float:

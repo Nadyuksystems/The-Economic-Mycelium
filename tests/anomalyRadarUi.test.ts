@@ -8,7 +8,8 @@ const stylesSource = readFileSync(new URL("../src/styles.css", import.meta.url),
 test("V4.1 app.js contains Anomaly Radar sub-tab and status chip", () => {
   assert.match(appSource, /data-ingest-tab="radar"/);
   assert.match(appSource, /id="anomaly-radar-chip"/);
-  assert.match(appSource, /evaluateAnomalyRadarLocal/);
+  assert.match(appSource, /function formatRadarStatusChip\(/);
+  assert.match(appSource, /Radar idle/);
   assert.match(appSource, /trigger-radar-scan-btn/);
   assert.match(appSource, /apply-radar-anomaly-shocks-btn/);
 });

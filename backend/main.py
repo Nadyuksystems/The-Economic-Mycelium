@@ -47,12 +47,17 @@ from .external_adapter import (
     normalize_signal,
 )
 from .fragility_model import assess_financial_fragility, calculate_sector_fragility
-from .freshness_monitor import RegistryFreshnessReport, evaluate_registry_freshness
+from .freshness_monitor import (
+    RegistryFreshnessReport,
+    evaluate_registry_freshness,
+    observation_dates_from_vintages,
+)
 from .llm_synthesizer import synthesize_macro_news
 from .regional_contagion import get_trade_spillover_matrix, simulate_regional_contagion
 from .fred_client import FredClientError, get_fred_api_key
 from .fred_replay import FredReplayError, FredSnapshotValidationError
 from .live_ingestion import UnregisteredLiveSeriesError, ingest_live_fred
+from .pack_refresh import LkgRunResult, PackRefreshReport, refresh_registered_pack, run_from_latest_known_good
 from .sample_data import find_event, load_events, load_graph
 from .scenario import has_nonzero_manual_inputs, reset_scenario, run_scenario
 from .snapshot_store import SnapshotStoreError
@@ -114,9 +119,17 @@ def get_events() -> list[EconomicEvent]:
 @app.get("/data/freshness", response_model=RegistryFreshnessReport)
 def get_freshness() -> RegistryFreshnessReport:
     """V1.3 Automated Source Freshness Monitor: return freshness evaluation
-    report for all enabled series in the source registry."""
+    report for all enabled series in the source registry.
 
-    return evaluate_registry_freshness()
+    Ages come only from local vintage observations. Missing series stay
+    UNOBSERVED — the route never fabricates Fresh from fixture defaults.
+    """
+    from datetime import datetime, timezone
+
+    return evaluate_registry_freshness(
+        eval_date=datetime.now(timezone.utc),
+        custom_dates=observation_dates_from_vintages(),
+    )
 
 
 @app.get("/data/vintages/summary")
@@ -253,6 +266,24 @@ def post_signal_fetch_live(request: LiveSignalFetchRequest) -> SignalIngestionRe
     )
 
 
+@app.post("/signal/refresh-pack", response_model=PackRefreshReport)
+def post_signal_refresh_pack() -> PackRefreshReport:
+    """Refresh registered FRED, BEA, and BLS series through the V1 LKG ingest path.
+
+    Missing provider API keys mark those rows as key_missing (never fake success).
+    """
+    return refresh_registered_pack()
+
+
+@app.post("/signal/run-from-lkg", response_model=LkgRunResult)
+def post_signal_run_from_lkg() -> LkgRunResult:
+    """Compound scenario from latest-known-good FRED/BEA/BLS snapshots."""
+    try:
+        return run_from_latest_known_good()
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+
+
 @app.post("/causal/sensitivity", response_model=PathSensitivityReport)
 def post_causal_sensitivity(request: PathSensitivityRequest) -> PathSensitivityReport:
     """V2.2 Causal Path Sensitivity Inspector: inspect multi-hop path sensitivity,
@@ -384,11 +415,36 @@ def post_plugins_reload() -> PluginRegistryReport:
     return reload_plugins()
 
 
+@app.get("/packs/list")
+def get_packs_list() -> dict:
+    """List declarative global and regional I-O packs discovered under packs/."""
+    from .pack_loader import list_available_packs
+
+    return {"packs": list_available_packs()}
 
 
+@app.get("/dynamics/spectral")
+def get_dynamics_spectral(lod: int = 0) -> dict:
+    """V2 Coupled Dynamics: compute Jacobian spectral radius rho(J), regime classification,
+    Neumann amplification, and Ihara non-backtracking Hashimoto cycle radius rho(B)."""
+    from .contracts import FeedbackCycleEdge, SpectralNodeWeight, SpectralRegimeResponse
+    from .dynamics.operators import build_operators_from_graph
+    from .dynamics.spectral import analyze_spectral_regime
 
-
-
-
-
-
+    graph = load_graph().filter_by_lod(lod)
+    ops = build_operators_from_graph(graph)
+    report = analyze_spectral_regime(ops)
+    return SpectralRegimeResponse(
+        jacobian_spectral_radius=report.jacobian_spectral_radius,
+        regime=report.regime,
+        neumann_amplification=report.neumann_amplification,
+        top_amplifying_nodes=[
+            SpectralNodeWeight(node_id=nid, weight=w) for nid, w in report.top_amplifying_nodes
+        ],
+        ihara_nonbacktracking_radius=report.ihara_nonbacktracking_radius,
+        percolation_threshold=report.percolation_threshold,
+        has_feedback_cycles=report.has_feedback_cycles,
+        top_cycle_edges=[
+            FeedbackCycleEdge(source=s, target=t, centrality=c) for s, t, c in report.top_cycle_edges
+        ],
+    ).model_dump()

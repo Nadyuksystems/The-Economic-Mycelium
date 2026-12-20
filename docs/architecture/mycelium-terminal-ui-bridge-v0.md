@@ -4,7 +4,7 @@ Status: research and architecture handoff (Antigravity / Hermes track). No runti
 
 Governing constraints: [PROJECT_DOCTRINE.md](../../PROJECT_DOCTRINE.md), [blended-research-synthesis-v0.md](./blended-research-synthesis-v0.md), [research-cockpit-v0.md](./research-cockpit-v0.md), [research-cockpit-v0-visual-language.md](./research-cockpit-v0-visual-language.md).
 
-Reference visuals: high-fidelity “ECONOMIC MYCELIUM” terminal mockups (focused Housing–Rates–Credit subcluster; global macro view with telemetry rails).
+Reference visuals: high-fidelity “ECONOMIC MYCELIUM” terminal mockups (focused Housing–Rates–Credit subcluster; global macro view with telemetry rails). Saved locally at [assets/economic-mycelium-terminal-mockup.jpg](./assets/economic-mycelium-terminal-mockup.jpg).
 
 ---
 

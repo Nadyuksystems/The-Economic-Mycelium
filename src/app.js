@@ -153,7 +153,7 @@
     semiconductor_supply_chain: { x: 88, y: 88 }
   };
 
-  let currentLodLevel = 2; // 0=Macro, 1=Sectoral, 2=Full Detail
+  let currentLodLevel = 0; // 0=Macro, 1=Sectoral, 2=Full Detail
 
   function isNodeVisibleAtLod(node, lod) {
     if (lod >= 2) return true;
@@ -228,8 +228,11 @@
   let isRunningMonteCarlo = false;
   let lastPluginReport = null;
   let isReloadingPlugins = false;
-  let mapViewMode = "2D";
-  let hoverNodeId = null;
+  let lastFreshnessReport = null;
+  let lastPackRefreshReport = null;
+  let isRefreshingPack = false;
+  let isRunningFromLkg = false;
+  let lastFreshnessFetchError = null;
   let runHistory = [];
   let runCounter = 0;
   let baselineRunSnapshot = null;
@@ -255,6 +258,7 @@
     activeGraph = normalizeGraph(data.graph);
     activeEvent = normalizeEvent(data.event);
     validateScenarioInput(activeGraph, activeEvent);
+    await refreshFreshnessReport();
 
     if (data.scenarioResult) {
       renderScenarioResult(data.scenarioResult);
@@ -1296,6 +1300,18 @@
       baselineDeltas,
       lowImpactFlag: !organicMap.materialDownstreamPropagation,
       nodeStress: Object.fromEntries(currentStep.nodes.map((node) => [node.id, node.stress])),
+      provenanceLabel: describeEventProvenance(event).label,
+      freshnessSnapshot: lastFreshnessReport
+        ? {
+            overall_health: lastFreshnessReport.overall_health,
+            fresh_count: lastFreshnessReport.fresh_count,
+            warning_count: lastFreshnessReport.warning_count,
+            critical_count: lastFreshnessReport.critical_count,
+            unobserved_count: lastFreshnessReport.unobserved_count,
+            total_sources: lastFreshnessReport.total_sources,
+            evaluated_at: lastFreshnessReport.evaluated_at
+          }
+        : null,
       // Exportable Scenario Report V0: the exact stored ingredients needed to
       // build a report later without rerunning or reinterpreting this run.
       executionMode: activeRuntimeMode,
@@ -1853,37 +1869,345 @@
     `;
   }
 
+  function renderFreshnessStatusChip() {
+    const report = lastFreshnessReport || evaluateFreshnessLocal();
+    const chip = formatFreshnessChip(report, activeRuntimeMode !== BACKEND_MODE);
+    return `<span class="status-chip ${chip.className}" id="freshness-status-chip" title="${escapeHtml(chip.title)}">${escapeHtml(chip.label)}</span>`;
+  }
+
   function renderFreshnessTable() {
-    const defaultMaxAgeMap = {
-      FEDFUNDS: 45, DCOILWTICO: 7, MORTGAGE30US: 14, T10Y2Y: 7,
-      CPIAUCSL: 45, UNRATE: 45, BAMLH0A0HYM2: 7, GDP: 100, PCE: 45,
-      PPIACO: 45, ECI: 100, CES0000000001: 45
-    };
+    const report = lastFreshnessReport || evaluateFreshnessLocal();
+    const offline = activeRuntimeMode !== BACKEND_MODE;
+    const ruleBySeries = new Map(SIGNAL_RULES.map((rule) => [rule.seriesId, rule]));
+    const note = offline
+      ? "Local fallback mode: every series is Unobserved / offline. The UI never fabricates Fresh without a live backend audit."
+      : lastFreshnessFetchError
+        ? `Freshness audit unavailable (${lastFreshnessFetchError}). Showing last known or offline-unobserved state.`
+        : "Local snapshot audit against per-series SLA max age. Ages come only from stored vintages — zero outbound I/O.";
+
     return `
       <section class="summary-block freshness-table-panel" aria-label="Data Source Health & SLA">
         <h2>Data Source Health &amp; SLA Monitor</h2>
-        <p class="trace-note">Evaluation of 12 registered macro series against per-series SLA max age. Local snapshot audit &middot; zero outbound I/O.</p>
+        <p class="trace-note">${escapeHtml(note)}</p>
+        <p class="trace-note">Overall: <strong>${escapeHtml(report.overall_health)}</strong> · ${report.fresh_count} fresh · ${report.warning_count} warning · ${report.critical_count} critical · ${report.unobserved_count} unobserved</p>
+        <div class="pack-refresh-controls" aria-label="Registered pack actions">
+          <button class="command-button command-button--primary" id="refresh-registered-pack" type="button" ${offline || isRefreshingPack ? "disabled" : ""}>${isRefreshingPack ? "Refreshing pack…" : "Refresh registered pack"}</button>
+          <button class="command-button" id="run-from-lkg" type="button" ${isRunningFromLkg ? "disabled" : ""}>${isRunningFromLkg ? "Running…" : offline ? "Run fixture pack" : "Run from latest-known-good"}</button>
+          <p class="manual-inputs-note">${offline ? "Offline: Run fixture pack builds a compound scenario from static fixture signals only." : "Refresh walks FRED, BEA, and BLS registry series through LKG ingest. Missing keys are reported honestly. Not market-action guidance."}</p>
+        </div>
+        ${renderPackRefreshPanel()}
         <div class="edge-contribution-table">
           <div class="edge-contribution-row edge-contribution-head">
             <span>Series</span>
             <span>Target Node</span>
-            <span>Max SLA</span>
+            <span>Age / SLA</span>
             <span>Status</span>
           </div>
-          ${SIGNAL_RULES.map((rule) => {
-            const maxDays = defaultMaxAgeMap[rule.seriesId] ?? 45;
+          ${(report.sources || []).map((source) => {
+            const rule = ruleBySeries.get(source.series_id);
+            const ageLabel = source.age_days == null
+              ? `n/a / ${source.max_age_days}d`
+              : `${source.age_days}d / ${source.max_age_days}d`;
+            const chipClass = freshnessStatusChipClass(source.status);
+            const chipLabel = freshnessStatusLabel(source.status);
             return `
               <div class="edge-contribution-row">
-                <span><strong>${escapeHtml(rule.seriesId)}</strong></span>
-                <span>${escapeHtml(rule.nodeId)}</span>
-                <span>${maxDays} days</span>
-                <span><span class="status-chip status-chip--calm">&check; 🟢 Fresh</span></span>
+                <span><strong>${escapeHtml(source.series_id)}</strong><br/><span class="text-tertiary">${escapeHtml(source.provider)}</span></span>
+                <span>${escapeHtml(rule?.nodeId ?? "—")}</span>
+                <span>${escapeHtml(ageLabel)}${source.latest_observation_date ? `<br/><span class="text-tertiary">as of ${escapeHtml(source.latest_observation_date)}</span>` : ""}</span>
+                <span><span class="status-chip ${chipClass}">${escapeHtml(chipLabel)}</span></span>
               </div>
             `;
           }).join("")}
         </div>
       </section>
     `;
+  }
+
+  function renderPackRefreshPanel() {
+    if (!lastPackRefreshReport) return "";
+    const report = lastPackRefreshReport;
+    return `
+      <section class="summary-block pack-refresh-panel" aria-label="Pack refresh result">
+        <h2>Pack Refresh Result</h2>
+        <div class="trace-counts">
+          <span>Fetched ${report.fetched_count}</span>
+          <span>Skipped ${report.skipped_count}</span>
+          <span>Failed ${report.failed_count}</span>
+        </div>
+        <ul class="event-mapping-reasons">
+          ${(report.outcomes || []).map((row) =>
+            `<li><strong>${escapeHtml(row.series_id)}</strong> · ${escapeHtml(row.status)} — ${escapeHtml(row.detail)}</li>`
+          ).join("")}
+        </ul>
+      </section>
+    `;
+  }
+
+  function freshnessStatusLabel(status) {
+    if (status === "FRESH") return "Fresh";
+    if (status === "STALE_WARNING") return "Pending release";
+    if (status === "EXPIRED_CRITICAL") return "Stale / expired";
+    return "Unobserved";
+  }
+
+  function freshnessStatusChipClass(status) {
+    if (status === "FRESH") return "status-chip--calm";
+    if (status === "STALE_WARNING") return "status-chip--warning";
+    if (status === "EXPIRED_CRITICAL") return "status-chip--critical";
+    return "status-chip--mode";
+  }
+
+  function formatFreshnessChip(report, offline) {
+    if (offline) {
+      return {
+        label: "Unobserved / offline",
+        className: "status-chip--mode",
+        title: "Local fallback has no live SLA audit"
+      };
+    }
+    const total = report.total_sources || 0;
+    const fresh = report.fresh_count || 0;
+    if (report.critical_count > 0) {
+      return {
+        label: `${report.critical_count} stale · ${fresh}/${total} fresh`,
+        className: "status-chip--critical",
+        title: "One or more series exceeded 1.5× SLA"
+      };
+    }
+    if (report.warning_count > 0 || report.unobserved_count > 0) {
+      return {
+        label: `${fresh}/${total} fresh · ${report.unobserved_count} unobserved`,
+        className: "status-chip--warning",
+        title: "Degraded freshness — pending release or unobserved series"
+      };
+    }
+    return {
+      label: `${fresh}/${total} Fresh`,
+      className: "status-chip--calm",
+      title: "All observed series within SLA"
+    };
+  }
+
+  function formatRadarStatusChip() {
+    if (!lastAnomalyRadarReport) {
+      return {
+        label: "Radar idle",
+        className: "status-chip--mode",
+        title: "No scan this session. Fixture Z-scores are not live alerts."
+      };
+    }
+    const freshness = lastFreshnessReport || evaluateFreshnessLocal();
+    const packUnobserved = (freshness.unobserved_count || 0) >= (freshness.total_sources || 1);
+    const count = lastAnomalyRadarReport.active_alerts?.length ?? 0;
+    if (packUnobserved) {
+      return {
+        label: count ? `Fixture radar · ${count}` : "Radar idle",
+        className: "status-chip--mode",
+        title: "Pack observations are unobserved; radar used fixture signals only."
+      };
+    }
+    if (count > 0) {
+      return {
+        label: `${count} Anomaly Alert${count === 1 ? "" : "s"}`,
+        className: "status-chip--radar-alert",
+        title: "Vintage-backed statistical outliers from the last explicit scan"
+      };
+    }
+    return {
+      label: "Radar calm",
+      className: "status-chip--mode",
+      title: "Last scan found no outliers against stored observations"
+    };
+  }
+
+  function summarizePackByProvider(report) {
+    const groups = new Map();
+    for (const source of report?.sources || []) {
+      const provider = source.provider || "unknown";
+      if (!groups.has(provider)) {
+        groups.set(provider, {
+          provider,
+          total: 0,
+          fresh: 0,
+          warning: 0,
+          critical: 0,
+          unobserved: 0
+        });
+      }
+      const group = groups.get(provider);
+      group.total += 1;
+      if (source.status === "FRESH") group.fresh += 1;
+      else if (source.status === "STALE_WARNING") group.warning += 1;
+      else if (source.status === "EXPIRED_CRITICAL") group.critical += 1;
+      else group.unobserved += 1;
+    }
+    return [...groups.values()];
+  }
+
+  function evaluateFreshnessLocal() {
+    // Offline honesty: never claim Fresh from fixture ages in Local fallback.
+    const sources = SIGNAL_RULES.map((rule) => ({
+      source_id: `local-${rule.seriesId}`,
+      provider: "offline",
+      series_id: rule.seriesId,
+      title: rule.seriesId,
+      latest_observation_date: null,
+      age_days: null,
+      max_age_days: 45,
+      status: "UNOBSERVED",
+      expected_release_cadence: "offline"
+    }));
+    return {
+      evaluated_at: new Date().toISOString(),
+      total_sources: sources.length,
+      fresh_count: 0,
+      warning_count: 0,
+      critical_count: 0,
+      unobserved_count: sources.length,
+      overall_health: "critical",
+      sources
+    };
+  }
+
+  async function refreshFreshnessReport() {
+    lastFreshnessFetchError = null;
+    if (activeRuntimeMode !== BACKEND_MODE) {
+      lastFreshnessReport = evaluateFreshnessLocal();
+      return lastFreshnessReport;
+    }
+    try {
+      lastFreshnessReport = await fetchBackendJson("/data/freshness");
+    } catch (err) {
+      lastFreshnessFetchError = err?.message || "freshness request failed";
+      lastFreshnessReport = evaluateFreshnessLocal();
+    }
+    return lastFreshnessReport;
+  }
+
+  async function runRefreshRegisteredPack() {
+    if (activeRuntimeMode !== BACKEND_MODE) {
+      lastFreshnessFetchError = "Pack refresh requires Backend mode.";
+      return;
+    }
+    isRefreshingPack = true;
+    cockpitUiState.activeWorkspace = "ingest";
+    cockpitUiState.ingestTab = "freshness";
+    rerenderCockpitNavigation("#refresh-registered-pack");
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 120000);
+      try {
+        const response = await fetch(`${LOCAL_BACKEND_URL}/signal/refresh-pack`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+          signal: controller.signal
+        });
+        if (!response.ok) {
+          throw new Error(`Backend request failed: ${response.status}`);
+        }
+        lastPackRefreshReport = await response.json();
+        lastFreshnessReport = lastPackRefreshReport.freshness || (await refreshFreshnessReport());
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    } finally {
+      isRefreshingPack = false;
+      rerenderCockpitNavigation("#refresh-registered-pack");
+    }
+  }
+
+  async function runFromLkgOrFixturePack() {
+    isRunningFromLkg = true;
+    cockpitUiState.activeWorkspace = "ingest";
+    cockpitUiState.ingestTab = "freshness";
+    rerenderCockpitNavigation("#run-from-lkg");
+    try {
+      if (activeRuntimeMode === BACKEND_MODE) {
+        const result = await fetchBackendJson("/signal/run-from-lkg", {
+          method: "POST",
+          body: "{}"
+        });
+        activeEvent = normalizeEvent(result.event);
+        renderScenarioResult(result.scenario);
+        await refreshFreshnessReport();
+      } else {
+        runFixturePackLocal();
+      }
+    } finally {
+      isRunningFromLkg = false;
+    }
+  }
+
+  function runFixturePackLocal() {
+    const shocksByNode = new Map();
+    const provenances = [];
+    LOCAL_EXTERNAL_SIGNALS.forEach((signal) => {
+      const normalization = normalizeSignalLocal(signal);
+      if (!normalization?.matched) return;
+      (normalization.event.shocks || []).forEach((shock) => {
+        const existing = shocksByNode.get(shock.nodeId);
+        if (!existing || Math.abs(shock.shock) > Math.abs(existing.shock)) {
+          shocksByNode.set(shock.nodeId, shock);
+        }
+      });
+      (normalization.event.source_provenance || []).forEach((p) => provenances.push(p));
+    });
+    const scenarioEvent = {
+      id: "fixture-pack-v0",
+      label: "Fixture registered pack",
+      origin: "external_signal",
+      summary: `Compound macro stress from static fixture signals (${shocksByNode.size} nodes).`,
+      description: "Offline fixture pack only. No live network call was made. Not market-action guidance.",
+      shocks: [...shocksByNode.values()],
+      confidence: 0.6,
+      source_provenance: provenances
+    };
+    const result = runStressPropagation(activeGraph, scenarioEvent);
+    const baselineStep = result.timeline[0];
+    const finalStep = result.timeline[result.timeline.length - 1];
+    activeEvent = scenarioEvent;
+    renderShell(activeGraph, scenarioEvent, baselineStep, finalStep, true);
+  }
+
+  function runHistoricalCalibration2008() {
+    const scenarioEvent = {
+      id: "2008-housing-crisis-v0",
+      label: "2008 Housing Crisis",
+      origin: "housing",
+      summary:
+        "A local sample shock representing the 2008 housing-and-credit crisis: simultaneous direct pressure on Housing, Credit, Regional Banks, and Homebuilders.",
+      description:
+        "This is a stylized historical-calibration shock, not a backtest of 2008 prices or outcomes. It is not calibrated to live data and does not imply market-action guidance.",
+      shocks: [
+        { nodeId: "housing", shock: 0.8, delay: 0, duration: 2, note: "Housing demand and affordability collapse first-order." },
+        { nodeId: "credit", shock: 0.55, delay: 0, duration: 2, note: "Credit conditions tighten sharply alongside the housing shock." },
+        { nodeId: "regional_banks", shock: 0.6, delay: 0, duration: 2, note: "Regional bank funding and asset-quality pressure rises directly." },
+        { nodeId: "homebuilders", shock: 0.45, delay: 0, duration: 1, note: "Builder activity is pressured directly by the housing collapse." }
+      ],
+      confidence: 0.7,
+      source_provenance: [
+        {
+          id: "historical-calibration-v0-reference",
+          title: "Human-authored historical scenario reference (V0)",
+          source_type: "sample",
+          publisher: "Economic Mycelium",
+          reliability: 0.5,
+          notes: "Documented historical expectation for calibration. Not live market data."
+        }
+      ]
+    };
+    const result = runStressPropagation(activeGraph, scenarioEvent);
+    activeEvent = scenarioEvent;
+    cockpitUiState.activeWorkspace = "trace";
+    renderShell(
+      activeGraph,
+      scenarioEvent,
+      result.timeline[0],
+      result.timeline[result.timeline.length - 1],
+      true
+    );
   }
 
   function renderIngestWorkspace() {
@@ -1937,6 +2261,12 @@
 
   function renderTraceWorkspace(event, baselineStep, currentStep, scenarioApplied, scenarioView, summary) {
     return `
+      <section class="summary-block" aria-label="Historical calibration trust check">
+        <h2>Historical Calibration Spot-Check</h2>
+        <p class="trace-note">Trust demo only: load the stylized 2008 housing-crisis shock through the same engine. Not a backtest and not market advice.</p>
+        <button type="button" class="command-button" id="run-calibration-2008">Run 2008 calibration scenario</button>
+      </section>
+
       <section class="summary-block">
         <h2>Macro Summary</h2>
         <div class="metric-stack">
@@ -2148,24 +2478,21 @@
   }
 
   function renderTerminalControls(scenarioApplied, stateLabel) {
-    const radarReport = lastAnomalyRadarReport || evaluateAnomalyRadarLocal();
-    const alertCount = radarReport.active_alerts?.length ?? 0;
-    const radarLabel = alertCount > 0 ? `⚠️ ${alertCount} Anomaly Alert${alertCount === 1 ? "" : "s"}` : "🟢 Radar Calm";
-    const radarClass = alertCount > 0 ? "status-chip--radar-alert" : "status-chip--mode";
+    const radarChip = formatRadarStatusChip();
     const pluginReport = lastPluginReport || evaluatePluginsLocal();
     const activePluginsCount = pluginReport.active_plugins?.length ?? 0;
 
     return `
       <div class="terminal-header__controls" aria-label="Terminal controls and research status">
-        <p class="terminal-header__context">Private macro stress research view &middot; sample data &middot; no market-action guidance.</p>
+        <p class="terminal-header__context">Private macro stress research view · Ingest → Map → Trace → Export · evidence + uncertainty first · no market-action guidance.</p>
         <div class="terminal-header__status" aria-label="Runtime and scenario state">
           <span
             class="status-chip status-chip--mode runtime-status runtime-status--primary"
             role="status"
             aria-label="Runtime status: ${getRuntimeModeLabel()}"
           ><span class="runtime-status__label">Runtime</span><strong>${getRuntimeModeLabel()}</strong></span>
-          <span class="status-chip status-chip--mode" id="freshness-status-chip">🟢 12/12 Fresh</span>
-          <span class="status-chip ${radarClass}" id="anomaly-radar-chip">${radarLabel}</span>
+          ${renderFreshnessStatusChip()}
+          <span class="status-chip ${radarChip.className}" id="anomaly-radar-chip" title="${escapeHtml(radarChip.title)}">${escapeHtml(radarChip.label)}</span>
           <span class="status-chip status-chip--plugin" id="plugin-status-chip">🔌 ${activePluginsCount} Plugin${activePluginsCount === 1 ? "" : "s"}</span>
           <span class="status-chip status-chip--desktop" id="desktop-status-chip">🖥️ Desktop Native</span>
           <span class="status-chip status-chip--stress">${stateLabel}</span>
@@ -2179,15 +2506,34 @@
   }
 
   function renderCurrentRunStrip(event, stateLabel, summary, organicMap) {
+    const provenance = describeEventProvenance(event);
     return `
       <div class="current-run-strip" aria-label="Current run summary">
-        <span>Current event <strong>${event.label}</strong></span>
+        <span>Current event <strong>${escapeHtml(event.label)}</strong></span>
         <span>View state <strong>${stateLabel}</strong></span>
+        <span>Provenance <strong class="status-chip status-chip--mode">${escapeHtml(provenance.label)}</strong>${provenance.asOf ? ` <span class="text-tertiary">${escapeHtml(provenance.asOf)}</span>` : ""}</span>
         <span>Average stress <strong>${formatStress(summary.averageStress)}</strong></span>
         <span>Most pressured <strong>${summary.highestStressNode.label}</strong></span>
         <span class="status-chip ${organicMap.materialDownstreamPropagation ? "status-chip--material" : "status-chip--calm"}">${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
       </div>
     `;
+  }
+
+  function describeEventProvenance(event) {
+    const list = event?.source_provenance || event?.sourceProvenance || [];
+    if (!list.length) {
+      return { label: "sample", asOf: null };
+    }
+    const types = new Set(list.map((item) => item.source_type || item.sourceType || "sample"));
+    let label = "sample";
+    if (types.has("official") || types.has("market")) label = "live";
+    else if (event?.id?.includes("fixture") || event?.origin === "external_signal") label = "fixture";
+    if (event?.id === "live-pack-lkg-v0") label = "live";
+    if (event?.id === "fixture-pack-v0") label = "fixture";
+    const notes = list.map((item) => item.notes || "").join(" ");
+    const asOfMatch = notes.match(/as of ([0-9]{4}-[0-9]{2}-[0-9]{2})/i)
+      || (event?.summary || "").match(/as of ([0-9]{4}-[0-9]{2}-[0-9]{2})/i);
+    return { label, asOf: asOfMatch ? `as of ${asOfMatch[1]}` : null };
   }
 
   function renderMapWorkspace(baselineGraph, event, stateLabel, currentStep, organicMap, changedSinceSelectedIds) {
@@ -2200,35 +2546,19 @@
           <p class="eyebrow">${stateLabel} Research View</p>
           <h2>${event.summary}</h2>
         </div>
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <div class="lod-control-bar" aria-label="Level of Detail controls">
+        <div class="lod-control-bar" aria-label="Map detail">
             <button type="button" class="lod-btn${currentLodLevel === 0 ? " active" : ""}" data-lod-level="0">LOD 0: Macro</button>
             <button type="button" class="lod-btn${currentLodLevel === 1 ? " active" : ""}" data-lod-level="1">LOD 1: Sectoral</button>
             <button type="button" class="lod-btn${currentLodLevel === 2 ? " active" : ""}" data-lod-level="2">LOD 2: Full</button>
           </div>
-          <div class="map-view-toggle" aria-label="Spatial view mode">
-            <button type="button" class="view-toggle-btn${mapViewMode === "2D" ? " active" : ""}" id="view-mode-2d-btn">2D View</button>
-            <button type="button" class="view-toggle-btn${mapViewMode === "3D" ? " active" : ""}" id="view-mode-3d-btn">3D Spatial View</button>
-          </div>
-        </div>
         <div class="mode-chip runtime-status runtime-status--secondary" aria-hidden="true">
           <span class="runtime-status__label">Runtime</span>
           <strong>${getRuntimeModeLabel()}</strong>
         </div>
       </header>
       <section class="graph-canvas organic-stress-map cockpit-map" aria-label="Organic stress map">
-        ${mapViewMode === "3D" ? `
-          <canvas id="mycelium-3d-canvas" aria-label="3D WebGL Mycelium Spatial Map"></canvas>
-        ` : `
-          <div class="sector-watermark" style="top: 8%; left: 6%;">Financials Sector</div>
-          <div class="sector-watermark" style="top: 8%; left: 45%;">Technology &amp; Consulting</div>
-          <div class="sector-watermark" style="top: 42%; left: 6%;">Housing &amp; Real Estate</div>
-          <div class="sector-watermark" style="top: 75%; left: 38%;">Supply Chain &amp; Logistics</div>
-          <div class="sector-watermark" style="top: 25%; right: 8%;">Energy &amp; Commodities</div>
-          <div class="sector-watermark" style="top: 16%; left: 28%;">Macro Core</div>
-
           <div class="organic-map-heading">
-            <span>Organic Stress Map (LOD ${currentLodLevel})</span>
+            <span>Organic Stress Map (${currentLodLevel === 0 ? "Macro" : currentLodLevel === 1 ? "Sectoral" : "Full"})</span>
             <span>${organicMap.materialDownstreamPropagation ? "Material causal paths" : "Calm / low propagation"}</span>
           </div>
           ${renderOrganicRegions(visibleNodes, organicMap)}
@@ -2241,10 +2571,10 @@
             <span><i class="legend-direct"></i>Direct impact</span>
             <span><i class="legend-downstream"></i>Downstream</span>
             <span><i class="legend-calm"></i>Calm / unaffected</span>
+            <span class="organic-map-legend__note">Scores are 0–1 normalized stress exposure, not prices or advice.</span>
           </div>
           <div id="node-hover-popover" role="tooltip"></div>
           <div class="map-tooltip" id="map-tooltip" role="status">Hover or select a stress body or tendril for deterministic trace detail.</div>
-        `}
       </section>
     `;
   }
@@ -2390,7 +2720,35 @@
           </div>
           <p class="telemetry-spi__note">Relative stress exposure per cluster in this run &middot; not investment guidance.</p>
         </section>
+        ${renderPackTelemetrySection()}
       </div>
+    `;
+  }
+
+  function renderPackTelemetrySection() {
+    const report = lastFreshnessReport || evaluateFreshnessLocal();
+    const groups = summarizePackByProvider(report);
+    const packLine = lastPackRefreshReport
+      ? `Last refresh: ${lastPackRefreshReport.fetched_count} fetched · ${lastPackRefreshReport.failed_count} failed · ${lastPackRefreshReport.skipped_count} skipped.`
+      : "No pack refresh in this session yet.";
+    return `
+        <section class="telemetry-rail__section" aria-labelledby="pack-status-heading">
+          <h2 id="pack-status-heading">Registered Pack</h2>
+          <div class="telemetry-pack">
+            ${groups
+              .map((group) => {
+                const summary = `${group.provider}: ${group.fresh}/${group.total} fresh, ${group.unobserved} unobserved, ${group.warning} pending, ${group.critical} stale`;
+                return `
+                  <div class="telemetry-pack__row" role="group" aria-label="${escapeHtml(summary)}" title="${escapeHtml(summary)}">
+                    <span>${escapeHtml(group.provider)}</span>
+                    <span>${group.fresh}/${group.total} fresh</span>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+          <p class="telemetry-spi__note">${escapeHtml(packLine)} Observation SLA only &middot; not capital flows or market action.</p>
+        </section>
     `;
   }
 
@@ -2561,15 +2919,7 @@
     bindWorkspaceDock();
     bindRunHistoryControls();
     bindLodControls();
-    bindViewModeToggles();
     bindHoverPopover(currentStep.nodes, organicMap);
-
-    if (mapViewMode === "3D") {
-      const canvas = document.querySelector("#mycelium-3d-canvas");
-      if (canvas) {
-        init3DMyceliumVisualizer(canvas, currentStep.nodes, baselineGraph.edges, organicMap);
-      }
-    }
 
     bindNodeSelection(
       baselineStep.nodes,
@@ -2599,20 +2949,6 @@
         currentLodLevel = nextLodLevel;
         rerenderCockpitNavigation(`[data-lod-level="${nextLodLevel}"]`);
       });
-    });
-  }
-
-  function bindViewModeToggles() {
-    document.querySelector("#view-mode-2d-btn")?.addEventListener("click", () => {
-      if (mapViewMode === "2D") return;
-      mapViewMode = "2D";
-      rerenderCockpitNavigation("#view-mode-2d-btn");
-    });
-
-    document.querySelector("#view-mode-3d-btn")?.addEventListener("click", () => {
-      if (mapViewMode === "3D") return;
-      mapViewMode = "3D";
-      rerenderCockpitNavigation("#view-mode-3d-btn");
     });
   }
 
@@ -2659,89 +2995,6 @@
     if (band === "extreme" || band === "high") return "fragility-distress";
     if (band === "elevated") return "fragility-elevated";
     return "fragility-safe";
-  }
-
-  function init3DMyceliumVisualizer(canvas, nodes, edges, organicMap) {
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const width = (canvas.width = canvas.parentElement?.clientWidth || 800);
-    const height = (canvas.height = canvas.parentElement?.clientHeight || 500);
-
-    const nodeCoords = {};
-    const clusterAngles = {
-      monetary: 0,
-      financials: Math.PI * 0.35,
-      housing: Math.PI * 0.75,
-      technology: Math.PI * 1.15,
-      supply_chain: Math.PI * 1.55,
-      energy: Math.PI * 1.85
-    };
-
-    nodes.forEach((n, idx) => {
-      const angle = (clusterAngles[n.cluster] || idx * 0.3) + idx * 0.12;
-      const radius = 110 + (idx % 4) * 45;
-      nodeCoords[n.id] = {
-        x: width / 2 + Math.cos(angle) * radius,
-        y: height / 2 + Math.sin(angle) * (radius * 0.6),
-        node: n
-      };
-    });
-
-    ctx.clearRect(0, 0, width, height);
-
-    // Ambient grid
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x < width; x += 50) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-    }
-    for (let y = 0; y < height; y += 50) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
-
-    // Edge tendrils
-    edges.forEach((edge) => {
-      const src = nodeCoords[edge.source];
-      const tgt = nodeCoords[edge.target];
-      if (!src || !tgt) return;
-
-      const isTraced = organicMap?.edges?.get(`${edge.source}->${edge.target}`)?.role === "traced";
-      ctx.strokeStyle = isTraced ? "rgba(245, 158, 11, 0.75)" : "rgba(255, 255, 255, 0.12)";
-      ctx.lineWidth = isTraced ? 2.5 : 1;
-      ctx.beginPath();
-      ctx.moveTo(src.x, src.y);
-      ctx.lineTo(tgt.x, tgt.y);
-      ctx.stroke();
-    });
-
-    // 3D Spheres
-    Object.values(nodeCoords).forEach(({ x, y, node }) => {
-      const stress = node.stress || 0;
-      const color = stress >= 0.66 ? "#ef4444" : stress >= 0.46 ? "#f59e0b" : "#10b981";
-
-      ctx.fillStyle = color;
-      ctx.globalAlpha = 0.25;
-      ctx.beginPath();
-      ctx.arc(x, y, 12 + stress * 8, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.globalAlpha = 1.0;
-      ctx.beginPath();
-      ctx.arc(x, y, 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = "#cbd5e1";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(node.label || node.id, x + 9, y + 3);
-    });
   }
 
   function getRuntimeModeLabel() {
@@ -3285,7 +3538,14 @@
   }
 
   function renderAnomalyRadarResultPanel() {
-    const report = lastAnomalyRadarReport || evaluateAnomalyRadarLocal();
+    if (!lastAnomalyRadarReport) {
+      return `
+      <section class="summary-block anomaly-radar-result-panel" aria-label="Anomaly Radar Results" style="margin-top: 10px;">
+        <p class="trace-note">No scan this session. Fixture Z-scores are not shown as live alerts. Trigger a scan to evaluate signals; unobserved packs stay labeled as fixture radar.</p>
+      </section>
+    `;
+    }
+    const report = lastAnomalyRadarReport;
     const alerts = report.active_alerts || [];
     const getSevBadgeClass = (sev) => {
       if (sev === "CRITICAL") return "fragility-distress";
@@ -4000,9 +4260,13 @@
             const mapEdge = organicMap.edges.get(`${edge.source}->${edge.target}`);
             const contribution = Math.max(0, mapEdge?.contribution ?? impact?.contribution ?? 0);
             const width = Math.min(4.8, 0.8 + contribution * 18);
-            const opacity = impact?.active
+            const opacity = mapEdge?.role === "traced"
               ? Math.min(0.92, 0.28 + contribution * 3)
-              : 0.2;
+              : currentLodLevel === 0
+                ? 0.08
+                : impact?.active
+                  ? Math.min(0.92, 0.28 + contribution * 3)
+                  : 0.12;
             const path = getCurvedPath(source, target);
             const stressClass = mapEdge?.role === "traced"
               ? "traced"
@@ -4030,7 +4294,7 @@
 
     return `
       <button
-        class="node-button ${band} role-${mapNode?.role ?? "unaffected"}${changedSinceSelected ? " changed-since-selected" : ""}"
+        class="node-button ${band} role-${mapNode?.role ?? "unaffected"}${changedSinceSelected ? " changed-since-selected" : ""}${currentLodLevel === 2 ? " node-button--compact" : ""}"
         data-node-id="${node.id}"
         style="left:${position.x}%; top:${position.y}%"
         aria-pressed="${pressed}"
@@ -4162,6 +4426,28 @@
       runLiveSignalFetch().catch((error) => {
         renderError(error instanceof Error ? error.message : "Failed to fetch live signal");
       });
+    });
+
+    document.querySelector("#refresh-registered-pack")?.addEventListener("click", () => {
+      runRefreshRegisteredPack().catch((error) => {
+        lastFreshnessFetchError = error instanceof Error ? error.message : "Pack refresh failed";
+        cockpitUiState.activeWorkspace = "ingest";
+        cockpitUiState.ingestTab = "freshness";
+        rerenderCockpitNavigation("#refresh-registered-pack");
+      });
+    });
+
+    document.querySelector("#run-from-lkg")?.addEventListener("click", () => {
+      runFromLkgOrFixturePack().catch((error) => {
+        lastFreshnessFetchError = error instanceof Error ? error.message : "LKG run failed";
+        cockpitUiState.activeWorkspace = "ingest";
+        cockpitUiState.ingestTab = "freshness";
+        rerenderCockpitNavigation("#run-from-lkg");
+      });
+    });
+
+    document.querySelector("#run-calibration-2008")?.addEventListener("click", () => {
+      runHistoricalCalibration2008();
     });
 
     document.querySelector("#load-library-scenario")?.addEventListener("click", () => {
@@ -4361,10 +4647,9 @@
 
     try {
       if (activeRuntimeMode === BACKEND_MODE) {
-        const response = await fetch("/telemetry/radar");
-        if (response.ok) {
-          lastAnomalyRadarReport = await response.json();
-        } else {
+        try {
+          lastAnomalyRadarReport = await fetchBackendJson("/telemetry/radar");
+        } catch {
           lastAnomalyRadarReport = evaluateAnomalyRadarLocal();
         }
       } else {

@@ -43,6 +43,42 @@ def run_monte_carlo_simulation(request: MonteCarloRequest) -> MonteCarloReport:
 
     base_inputs = request.manual_inputs or ManualScenarioInputs()
     base_dict = base_inputs.model_dump()
+
+    if request.engine_version == "v2_coupled":
+        from .dynamics.copula_mc import run_student_t_monte_carlo
+        from .dynamics.operators import build_operators_from_graph
+
+        ops = build_operators_from_graph(graph)
+        mc_res = run_student_t_monte_carlo(
+            ops,
+            base_dict,
+            iterations=request.iterations,
+            shock_variance=request.shock_variance,
+            df=request.degrees_of_freedom,
+        )
+        node_distributions: dict[str, MonteCarloNodeDistribution] = {}
+        for node_id, st in mc_res.node_stats.items():
+            node_obj = nodes_dict.get(node_id)
+            node_name = node_obj.label if node_obj else node_id
+            node_distributions[node_id] = MonteCarloNodeDistribution(
+                node_id=node_id,
+                node_name=node_name,
+                mean_stress=st.mean_stress,
+                median_stress=st.median_stress,
+                p05_stress=st.p05_stress,
+                p95_stress=st.p95_stress,
+                std_dev=st.std_dev,
+                var_95=st.var_95,
+                cvar_95=st.cvar_95,
+            )
+        return MonteCarloReport(
+            scenario_id=f"mc-v2-student-t-{request.iterations}-iter",
+            iterations_run=request.iterations,
+            confidence_level=request.confidence_level,
+            node_distributions=node_distributions,
+            top_tail_risk_nodes=mc_res.top_tail_risk_nodes,
+        )
+
     variance = request.shock_variance
 
     iterations = request.iterations

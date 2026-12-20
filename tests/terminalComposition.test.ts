@@ -17,10 +17,10 @@ test("Sector Exposure cells expose complete labels to pointer and keyboard users
   assert.match(appSource, /class="telemetry-heatmap__cell \$\{getTelemetryTier\(cluster\.averageStress\)\}"[\s\S]*?tabindex="0"/);
   assert.match(appSource, /role="group"[\s\S]*?aria-label="\$\{clusterSummary\}"[\s\S]*?title="\$\{clusterSummary\}"/);
   assert.match(stylesSource, /\.telemetry-heatmap__cell span:first-child \{[\s\S]*?white-space: normal;[\s\S]*?text-overflow: clip;/);
-  assert.match(
-    stylesSource,
-    /\.telemetry-heatmap__cell:focus-visible,[\s\S]*?\.lod-btn:focus-visible,[\s\S]*?\.view-toggle-btn:focus-visible,[\s\S]*?outline: 2px solid var\(--focus-ring\);/
-  );
+  assert.match(stylesSource, /\.telemetry-heatmap__cell:focus-visible,/);
+  assert.match(stylesSource, /\.lod-btn:focus-visible,/);
+  assert.doesNotMatch(stylesSource, /\.view-toggle-btn:focus-visible/);
+  assert.match(stylesSource, /outline: 2px solid var\(--focus-ring\);/);
 });
 
 test("runtime mode has one primary passive status and one subordinate visual duplicate", () => {
