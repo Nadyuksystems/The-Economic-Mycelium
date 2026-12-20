@@ -3279,3 +3279,455 @@ tr.universal-pressure-point {
   background: rgba(148, 163, 184, 0.12);
   overflow-wrap: anywhere;
 }
+
+
+/* ==========================================================================
+   V2 INSTITUTIONAL COCKPIT DESIGN SYSTEM OVERRIDE
+   Cohesive dark obsidian palette, zero white light-mode islands, crisp
+   node-label contrast, uncluttered single-row command bar, and 290px rail.
+   ========================================================================== */
+
+:root {
+  --inst-bg: #070b11;
+  --inst-surface: #0d131d;
+  --inst-surface-elevated: #121a26;
+  --inst-surface-hover: #182334;
+  --inst-border: rgba(148, 163, 184, 0.14);
+  --inst-border-strong: rgba(148, 163, 184, 0.26);
+  --inst-text: #eef2f6;
+  --inst-text-secondary: #94a3b8;
+  --inst-text-muted: #64748b;
+  --inst-accent: #10b981;
+  --inst-accent-soft: rgba(16, 185, 129, 0.14);
+}
+
+/* 1. Strict hidden enforcement so inactive workspace tabs never stack/bleed */
+.workspace-panel[hidden],
+.accordion-body[hidden],
+[hidden] {
+  display: none !important;
+}
+
+body {
+  background: var(--inst-bg);
+  color: var(--inst-text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* 2. Balanced institutional 3-column shell (generous 290px left workspace) */
+@media (min-width: 900.01px) {
+  .app-shell {
+    background: var(--inst-bg);
+    gap: 10px;
+    padding: 10px;
+    grid-template-columns: minmax(276px, 298px) minmax(520px, 1fr) minmax(308px, 344px) !important;
+  }
+}
+
+/* 3. Razor-sharp single-row top command bar (zero wrapping, zero pill soup) */
+.terminal-header {
+  background: var(--inst-surface);
+  border: 1px solid var(--inst-border);
+  border-radius: 8px;
+  padding: 8px 16px;
+  gap: 16px;
+  min-height: 52px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+}
+
+.terminal-header__brand {
+  flex: 0 0 auto;
+  gap: 10px;
+}
+
+.terminal-header__brand h1 {
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: #f8fafc;
+}
+
+.terminal-header__brand span {
+  display: none;
+}
+
+.terminal-header__context,
+.terminal-header__status .status-chip--desktop,
+.terminal-header__status .status-chip--plugin,
+.terminal-header__status .status-chip--radar-alert,
+.terminal-header__status .status-chip--stress {
+  display: none;
+}
+
+.terminal-header__controls {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.terminal-header__status {
+  flex: 0 1 auto;
+  gap: 8px;
+}
+
+.terminal-header__status .runtime-status--primary {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  background: rgba(16, 185, 129, 0.08);
+  color: #a7f3d0;
+  font-size: 0.72rem;
+}
+
+.terminal-header__status .status-chip {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--inst-border);
+  background: var(--inst-surface-elevated);
+  color: var(--inst-text-secondary);
+  font-size: 0.72rem;
+}
+
+.terminal-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.terminal-header__actions .command-button {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.terminal-header__stats {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 18px;
+}
+
+.terminal-header__stat {
+  min-width: auto;
+  align-items: flex-end;
+}
+
+.terminal-header__stat-label {
+  font-size: 0.58rem;
+  letter-spacing: 0.09em;
+  color: var(--inst-text-muted);
+}
+
+.terminal-header__stat-value {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--inst-text);
+  white-space: nowrap;
+}
+
+/* 4. Compact horizontal workspace tab strip + clean dark left rail */
+.workspace-dock {
+  background: var(--inst-surface) !important;
+  border: 1px solid var(--inst-border) !important;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 900.01px) {
+  .workspace-tabs {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    flex-direction: row !important;
+    gap: 4px;
+    padding: 8px 8px 6px !important;
+    border-bottom: 1px solid var(--inst-border);
+    background: rgba(7, 11, 17, 0.45);
+  }
+
+  .workspace-tab {
+    width: 100%;
+    padding: 6px 4px !important;
+    text-align: center !important;
+    font-size: 0.73rem;
+    font-weight: 600;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--inst-text-secondary);
+  }
+
+  .workspace-tab.active,
+  .workspace-tab[aria-selected="true"] {
+    background: var(--inst-surface-elevated);
+    border-color: var(--inst-border-strong);
+    color: #f8fafc;
+  }
+
+  .workspace-collapse-toggle {
+    grid-column: 1 / -1;
+    margin: 4px 0 0 !important;
+    padding: 4px 8px;
+    font-size: 0.68rem;
+    color: var(--inst-text-muted);
+    background: transparent;
+    border: 1px solid var(--inst-border);
+    border-radius: 5px;
+  }
+}
+
+.workspace-body {
+  padding: 10px !important;
+  background: transparent;
+  color: var(--inst-text);
+}
+
+/* 5. Eliminate ALL leftover light-mode white cards & inputs inside dark shell */
+.workspace-dock .cockpit-accordion,
+.workspace-dock .event-input,
+.workspace-dock .external-signal-input,
+.workspace-dock .manual-inputs,
+.workspace-dock .scenario-preset,
+.workspace-dock .scenario-library,
+.workspace-dock .shock-matrix-builder,
+.workspace-dock .mc-control-panel,
+.workspace-dock .mc-result-panel,
+.workspace-dock .global-pack-simulator,
+.workspace-dock .run-history-panel,
+.workspace-dock .run-history-item,
+.workspace-dock .comparison-panel,
+.workspace-dock .comparison-card,
+.workspace-dock .explainability-panel,
+.workspace-dock .freshness-panel,
+.workspace-dock .anomaly-radar-panel,
+.workspace-dock .plugin-manager-panel,
+.cockpit-inspector .detail-panel,
+.cockpit-inspector .causal-path-item,
+.cockpit-inspector .evidence-item {
+  background: var(--inst-surface-elevated) !important;
+  border: 1px solid var(--inst-border) !important;
+  color: var(--inst-text) !important;
+  border-radius: 6px;
+}
+
+.workspace-dock .accordion-toggle {
+  background: transparent;
+  color: var(--inst-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 9px 10px;
+}
+
+.workspace-dock .accordion-toggle:hover {
+  background: var(--inst-surface-hover);
+}
+
+.workspace-dock .accordion-body {
+  padding: 10px;
+  border-top: 1px solid var(--inst-border);
+  background: rgba(7, 11, 17, 0.35);
+}
+
+.workspace-dock select,
+.workspace-dock input[type="text"],
+.workspace-dock input[type="number"],
+.workspace-dock textarea,
+.cockpit-inspector select,
+.cockpit-inspector input {
+  background: #090e16 !important;
+  color: var(--inst-text) !important;
+  border: 1px solid var(--inst-border-strong) !important;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  padding: 6px 8px;
+}
+
+.workspace-dock label,
+.workspace-dock p,
+.workspace-dock span,
+.workspace-dock .manual-inputs-title {
+  color: var(--inst-text-secondary);
+}
+
+.workspace-dock strong,
+.workspace-dock h2,
+.workspace-dock h3 {
+  color: var(--inst-text);
+}
+
+.command-button {
+  background: var(--inst-surface-elevated);
+  color: var(--inst-text);
+  border: 1px solid var(--inst-border-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.command-button:hover:not(:disabled) {
+  background: var(--inst-surface-hover);
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+.command-button--primary {
+  background: #0f766e !important;
+  border-color: #14b8a6 !important;
+  color: #f0fdfa !important;
+}
+
+.command-button--primary:hover:not(:disabled) {
+  background: #0d9488 !important;
+}
+
+/* 6. Center stage & crisp high-contrast map node cards */
+.cockpit-center {
+  background: var(--inst-surface);
+  border: 1px solid var(--inst-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.map-header {
+  border-bottom: 1px solid var(--inst-border);
+  padding-bottom: 8px;
+}
+
+.map-header .eyebrow {
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  color: var(--inst-text-muted);
+}
+
+.map-header p {
+  font-size: 0.82rem;
+  color: var(--inst-text);
+}
+
+.cockpit-map.graph-canvas {
+  background: radial-gradient(circle at 50% 45%, #101925 0%, #090d14 78%) !important;
+  border: 1px solid var(--inst-border) !important;
+  border-radius: 8px;
+}
+
+.node-button {
+  background: rgba(15, 23, 34, 0.92) !important;
+  border: 1px solid rgba(148, 163, 184, 0.28) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42) !important;
+  padding: 7px 11px !important;
+  border-radius: 6px !important;
+}
+
+.node-button span {
+  color: #f1f5f9 !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.01em;
+}
+
+.node-button strong {
+  color: var(--node-color, #cbd5e1) !important;
+  font-size: 0.84rem !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-button[aria-pressed="true"] {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28), 0 6px 18px rgba(0, 0, 0, 0.55) !important;
+}
+
+.organic-region-label {
+  opacity: 0.42 !important;
+  font-size: 0.62rem !important;
+  letter-spacing: 0.12em !important;
+}
+
+/* 7. Clean right-hand telemetry inspector */
+.cockpit-inspector {
+  background: var(--inst-surface) !important;
+  border: 1px solid var(--inst-border) !important;
+  border-radius: 8px;
+}
+
+.telemetry-rail__section {
+  border-bottom: 1px solid var(--inst-border);
+  padding-bottom: 10px;
+}
+
+.telemetry-rail__section h2 {
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  color: var(--inst-text-muted);
+}
+
+.telemetry-heatmap__cell {
+  background: var(--inst-surface-elevated);
+  border: 1px solid var(--inst-border);
+  border-radius: 5px;
+}
+
+.current-run-strip {
+  background: rgba(7, 11, 17, 0.65) !important;
+  border: 1px solid var(--inst-border) !important;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  color: var(--inst-text-secondary);
+}
+
+/* Final 5-point precision polish from live browser inspection */
+#anomaly-radar-chip {
+  display: none;
+}
+
+.lod-control-bar {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+}
+
+.lod-control-bar button {
+  white-space: nowrap !important;
+  padding: 5px 10px !important;
+  font-size: 0.72rem !important;
+}
+
+#map-tooltip.map-tooltip {
+  top: 10px !important;
+  right: 12px !important;
+  left: auto !important;
+  bottom: auto !important;
+  max-width: 245px !important;
+  padding: 5px 9px !important;
+  font-size: 0.67rem !important;
+  line-height: 1.3 !important;
+  background: rgba(9, 14, 22, 0.88) !important;
+  border: 1px solid var(--inst-border) !important;
+  color: var(--inst-text-secondary) !important;
+  pointer-events: none;
+}
+
+.node-button {
+  width: auto !important;
+  min-width: 112px !important;
+  max-width: none !important;
+  gap: 10px !important;
+}
+
+.node-button span {
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+}
+
+.global-pack-row span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
