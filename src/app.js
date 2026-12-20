@@ -243,6 +243,7 @@
   let scenarioMatrixMessage = null;
   let activeDynamicsEngine = "v2_coupled";
   let lastSpectralReport = null;
+  let selectedGlobalPackId = "global-oecd-icio";
   let selectedGlobalPackNode = "corridor_hormuz";
   let globalPackShockMag = 0.80;
   let lastGlobalPackSim = null;
@@ -254,7 +255,7 @@
       return;
     }
     try {
-      lastSpectralReport = await fetchBackendJson(`/dynamics/spectral?lod=${currentLod}`);
+      lastSpectralReport = await fetchBackendJson(`/dynamics/spectral?lod=${currentLodLevel}`);
     } catch {
       lastSpectralReport = null;
     }
@@ -1671,20 +1672,34 @@
   }
 
   function renderGlobalPackSimulator() {
-    const chokepoints = [
-      ["corridor_hormuz", "Strait of Hormuz (Energy Chokepoint)"],
-      ["corridor_malacca", "Strait of Malacca (Asia Trade)"],
-      ["corridor_suez", "Suez Canal Corridor"],
-      ["corridor_panama", "Panama Canal Corridor"],
-      ["sec_semiconductors", "Global Semiconductors (Low-sigma)"],
-      ["fin_usd_funding", "Global USD Funding & Rates"],
-      ["bloc_eu", "Eurozone Macro Bloc"],
-      ["bloc_east_asia", "East Asia Manufacturing Bloc"]
-    ];
+    const packCatalog = {
+      "global-oecd-icio": [
+        ["corridor_hormuz", "Strait of Hormuz (Energy Chokepoint)"],
+        ["corridor_malacca", "Strait of Malacca (Asia Trade)"],
+        ["corridor_suez", "Suez Canal Corridor"],
+        ["corridor_panama", "Panama Canal Corridor"],
+        ["sec_semiconductors", "Global Semiconductors (Low-sigma)"],
+        ["fin_usd_funding", "Global USD Funding & Rates"],
+        ["bloc_eu", "Eurozone Macro Bloc"],
+        ["bloc_east_asia", "East Asia Manufacturing Bloc"]
+      ],
+      "eu-eurostat-ecb": [
+        ["eu_ttf_gas_lng", "TTF Natural Gas & LNG Supply"],
+        ["ecb_policy_rate", "ECB Policy Rate"],
+        ["port_rotterdam", "Port of Rotterdam Corridor"],
+        ["eu_semiconductors_asml", "EU Lithography & Photonics"],
+        ["eu_sovereign_spreads", "Eurozone Sovereign Spreads"],
+        ["eu_chemicals_materials", "EU Chemicals & Materials"]
+      ]
+    };
+    const chokepoints = packCatalog[selectedGlobalPackId] || packCatalog["global-oecd-icio"];
+    if (!chokepoints.some(([id]) => id === selectedGlobalPackNode)) {
+      selectedGlobalPackNode = chokepoints[0][0];
+    }
     const simNodes = lastGlobalPackSim?.nodes?.slice(0, 6) || [];
     return `
       <div class="global-pack-simulator" aria-label="V2 Dynamics and Global I-O Pack Simulator">
-        <p class="manual-inputs-title">Solver Engine &amp; Global I-O Pack <span>OECD ICIO Starter</span></p>
+        <p class="manual-inputs-title">Solver Engine &amp; Regional I-O Packs <span>OECD ICIO / Eurostat</span></p>
         <div class="v2-control-row">
           <label for="dynamics-engine-select">Graph Solver Engine</label>
           <select id="dynamics-engine-select" class="scenario-select">
@@ -1693,7 +1708,14 @@
           </select>
         </div>
         <div class="v2-control-row">
-          <label for="global-pack-node-select">Global Shock Origin (global-oecd-icio)</label>
+          <label for="global-pack-id-select">Active I-O Pack</label>
+          <select id="global-pack-id-select" class="scenario-select">
+            <option value="global-oecd-icio" ${selectedGlobalPackId === "global-oecd-icio" ? "selected" : ""}>Global Macro &amp; Chokepoints (global-oecd-icio)</option>
+            <option value="eu-eurostat-ecb" ${selectedGlobalPackId === "eu-eurostat-ecb" ? "selected" : ""}>Eurozone Macro &amp; Energy (eu-eurostat-ecb)</option>
+          </select>
+        </div>
+        <div class="v2-control-row">
+          <label for="global-pack-node-select">Shock Origin (${escapeHtml(selectedGlobalPackId)})</label>
           <select id="global-pack-node-select" class="scenario-select">
             ${chokepoints
               .map(([id, label]) => `<option value="${id}" ${selectedGlobalPackNode === id ? "selected" : ""}>${escapeHtml(label)}</option>`)
@@ -1705,13 +1727,13 @@
           <input id="global-pack-mag-slider" type="range" min="0.10" max="1.00" step="0.05" value="${globalPackShockMag}" />
         </div>
         <button class="command-button command-button--primary" id="run-global-pack-btn" type="button" ${isRunningGlobalPack ? "disabled" : ""}>
-          ${isRunningGlobalPack ? "Simulating Global I-O..." : "Run Global I-O Shock"}
+          ${isRunningGlobalPack ? "Simulating I-O Pack..." : "Run Global I-O Shock"}
         </button>
         ${
           lastGlobalPackSim
             ? `
           <div class="global-pack-results" id="global-pack-results">
-            <p class="telemetry-spi__note">Kernel: <strong>${escapeHtml(lastGlobalPackSim.backend_engine || "local")}</strong> &middot; &rho;(J) = ${lastGlobalPackSim.spectral?.jacobian_spectral_radius ?? "n/a"} &middot; Ihara &rho;(B) = ${lastGlobalPackSim.spectral?.ihara_nonbacktracking_radius ?? "n/a"}</p>
+            <p class="telemetry-spi__note">Pack: <strong>${escapeHtml(lastGlobalPackSim.pack_id || selectedGlobalPackId)}</strong> &middot; Kernel: <strong>${escapeHtml(lastGlobalPackSim.backend_engine || "local")}</strong> &middot; &rho;(J) = ${lastGlobalPackSim.spectral?.jacobian_spectral_radius ?? "n/a"} &middot; Ihara &rho;(B) = ${lastGlobalPackSim.spectral?.ihara_nonbacktracking_radius ?? "n/a"}</p>
             <div class="global-pack-table">
               ${simNodes
                 .map(
@@ -1727,7 +1749,7 @@
             </div>
           </div>
         `
-            : `<p class="telemetry-spi__note">Runs coupled CES bottleneck + Ghosh demand-pull + ICR financial accelerator across 16 global blocs &amp; maritime straits.</p>`
+            : `<p class="telemetry-spi__note">Runs coupled CES bottleneck + Ghosh demand-pull + ICR financial accelerator across global &amp; regional I-O packs.</p>`
         }
       </div>
     `;
@@ -4698,6 +4720,14 @@
       activeDynamicsEngine = e.target.value === "v1_legacy" ? "v1_legacy" : "v2_coupled";
     });
 
+    document.querySelector("#global-pack-id-select")?.addEventListener("change", (e) => {
+      selectedGlobalPackId = e.target.value || "global-oecd-icio";
+      lastGlobalPackSim = null;
+      cockpitUiState.activeWorkspace = "scenario";
+      cockpitUiState.scenarioAccordion = "globalpack";
+      rerenderCockpitNavigation("#global-pack-id-select");
+    });
+
     document.querySelector("#global-pack-node-select")?.addEventListener("change", (e) => {
       selectedGlobalPackNode = e.target.value || "corridor_hormuz";
     });
@@ -4786,7 +4816,10 @@
     rerenderCockpitNavigation("#run-global-pack-btn");
     try {
       if (activeRuntimeMode === BACKEND_MODE) {
-        lastGlobalPackSim = await fetchBackendJson("/packs/global-oecd-icio/simulate", {
+        const packRoute = selectedGlobalPackId === "global-oecd-icio"
+          ? "/packs/global-oecd-icio/simulate"
+          : `/packs/${encodeURIComponent(selectedGlobalPackId)}/simulate`;
+        lastGlobalPackSim = await fetchBackendJson(packRoute, {
           method: "POST",
           body: JSON.stringify({
             shock_node_id: selectedGlobalPackNode,

@@ -1,0 +1,24 @@
+{
+  "pack_id": "eu-eurostat-ecb",
+  "name": "Eurozone Macro, Energy & Industrial I-O Pack",
+  "version": "1.0.0",
+  "license": "MIT",
+  "provenance": {
+    "source_type": "calibrated_starter",
+    "reference_framework": "Eurostat FIGARO / Supply-Use Tables & ECB Statistical Data Warehouse",
+    "notes": "Regional Eurozone production-financial starter pack modeling ECB policy rates, TTF natural gas / LNG corridors, German-French-Italian industrial cores, Rotterdam port logistics, and sovereign bond spreads."
+  },
+  "io_flows_file": "io_flows.json",
+  "nodes": [
+    {"id": "ecb_policy_rate", "label": "ECB Policy Rate", "type": "policy", "cluster": "monetary", "sigma": 0.75, "icr_base": 4.2},
+    {"id": "eu_sovereign_spreads", "label": "Eurozone Sovereign Spreads", "type": "financial", "cluster": "credit_cycle", "sigma": 0.65, "icr_base": 3.1},
+    {"id": "eu_banking_credit", "label": "Eurozone Banking & Credit", "type": "funding", "cluster": "credit_cycle", "sigma": 0.65, "icr_base": 3.4},
+    {"id": "eu_ttf_gas_lng", "label": "TTF Natural Gas & LNG Supply", "type": "commodity", "cluster": "energy", "sigma": 0.22, "icr_base": 3.8},
+    {"id": "eu_power_grid", "label": "European Power Grid", "type": "commodity", "cluster": "energy", "sigma": 0.25, "icr_base": 3.2},
+    {"id": "port_rotterdam", "label": "Port of Rotterdam Corridor", "type": "corridor", "cluster": "logistics", "sigma": 0.20, "icr_base": 4.8},
+    {"id": "eu_chemicals_materials", "label": "EU Chemicals & Materials", "type": "sector", "cluster": "industrial_core", "sigma": 0.30, "icr_base": 3.0},
+    {"id": "eu_automotive_mfg", "label": "EU Automotive & Machinery", "type": "sector", "cluster": "industrial_core", "sigma": 0.35, "icr_base": 2.9},
+    {"id": "eu_semiconductors_asml", "label": "EU Lithography & Photonics", "type": "sector", "cluster": "critical_tech", "sigma": 0.18, "icr_base": 7.5},
+    {"id": "eu_households_demand", "label": "Eurozone Household Demand", "type": "household", "cluster": "real_economy", "sigma": 0.85, "icr_base": 4.0}
+  ]
+}

@@ -3265,12 +3265,17 @@ tr.universal-pressure-point {
   margin-top: 0.35rem;
 }
 
+.global-pack-results {
+  overflow-wrap: anywhere;
+}
+
 .global-pack-row {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 0.7fr;
-  gap: 0.4rem;
-  font-size: 0.76rem;
-  padding: 0.25rem 0.4rem;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  padding: 0.25rem 0.35rem;
   border-radius: 4px;
   background: rgba(148, 163, 184, 0.12);
+  overflow-wrap: anywhere;
 }

@@ -1,0 +1,39 @@
+{
+  "unit": "stylized_eur_trillions_equivalent",
+  "node_order": [
+    "ecb_policy_rate",
+    "eu_sovereign_spreads",
+    "eu_banking_credit",
+    "eu_ttf_gas_lng",
+    "eu_power_grid",
+    "port_rotterdam",
+    "eu_chemicals_materials",
+    "eu_automotive_mfg",
+    "eu_semiconductors_asml",
+    "eu_households_demand"
+  ],
+  "gross_output_y": [
+    5.0, 6.0, 8.5, 2.8, 3.2, 2.4, 4.2, 6.5, 2.0, 14.0
+  ],
+  "flows": [
+    {"source": "ecb_policy_rate", "target": "eu_sovereign_spreads", "flow": 1.9, "delay": 0},
+    {"source": "ecb_policy_rate", "target": "eu_banking_credit", "flow": 2.5, "delay": 0},
+    {"source": "ecb_policy_rate", "target": "eu_households_demand", "flow": 1.6, "delay": 1},
+    {"source": "eu_sovereign_spreads", "target": "eu_banking_credit", "flow": 2.1, "delay": 0},
+    {"source": "eu_banking_credit", "target": "eu_automotive_mfg", "flow": 1.7, "delay": 1},
+    {"source": "eu_banking_credit", "target": "eu_chemicals_materials", "flow": 1.2, "delay": 1},
+    {"source": "eu_banking_credit", "target": "eu_households_demand", "flow": 2.4, "delay": 1},
+    {"source": "eu_ttf_gas_lng", "target": "eu_power_grid", "flow": 1.4, "delay": 0},
+    {"source": "eu_ttf_gas_lng", "target": "eu_chemicals_materials", "flow": 1.1, "delay": 0},
+    {"source": "eu_power_grid", "target": "eu_chemicals_materials", "flow": 1.0, "delay": 0},
+    {"source": "eu_power_grid", "target": "eu_automotive_mfg", "flow": 1.2, "delay": 0},
+    {"source": "eu_power_grid", "target": "eu_households_demand", "flow": 1.5, "delay": 0},
+    {"source": "port_rotterdam", "target": "eu_ttf_gas_lng", "flow": 0.9, "delay": 0},
+    {"source": "port_rotterdam", "target": "eu_chemicals_materials", "flow": 0.9, "delay": 0},
+    {"source": "port_rotterdam", "target": "eu_automotive_mfg", "flow": 1.1, "delay": 1},
+    {"source": "eu_chemicals_materials", "target": "eu_automotive_mfg", "flow": 1.4, "delay": 0},
+    {"source": "eu_semiconductors_asml", "target": "eu_automotive_mfg", "flow": 0.8, "delay": 1},
+    {"source": "eu_automotive_mfg", "target": "eu_households_demand", "flow": 2.2, "delay": 1},
+    {"source": "eu_households_demand", "target": "eu_sovereign_spreads", "flow": 1.5, "delay": 1}
+  ]
+}
