@@ -23,8 +23,8 @@ Default behavior:
 
 Before starting work, read:
 
-- `CURRENT_STATE.md`
-- `WORKLOG.md`
+- `docs/dev-history/CURRENT_STATE.md`
+- `docs/dev-history/WORKLOG.md`
 - `PROJECT_DOCTRINE.md`
 - this file
 

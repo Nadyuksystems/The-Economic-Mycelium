@@ -1,5 +1,86 @@
 # Worklog
 
+## 2026-08-17 America/Phoenix
+
+### Remove unused 3D map path
+
+Status: complete.
+
+Implemented:
+- Deleted `init3DMyceliumVisualizer`, view-mode toggle handlers, `#mycelium-3d-canvas` styles, and sector-watermark CSS after the live terminal confirmed a single organic map.
+
+Verification:
+- `npm.cmd test`: 113 JavaScript + 159 backend tests passed.
+
+## 2026-08-17 America/Phoenix
+
+### Map quieting + honest radar chip
+
+Status: complete.
+
+Implemented:
+- Default organic map is Macro (11 nodes). Removed 2D/3D view switcher. Sector watermarks off. Quiet tendrils fade at Macro; compact cards only at Full.
+- Header radar chip is **Radar idle** until an explicit scan. Unobserved packs label **Fixture radar**, not live anomaly alerts.
+
+Verification:
+- `npm.cmd test`: 113 JavaScript + 159 backend tests passed.
+
+## 2026-08-17 America/Phoenix
+
+### Live browser Chunk 3 + pack rail check
+
+Status: complete.
+
+Verified at http://localhost:5173 in Backend mode:
+- Baseline stays labeled Calm / low propagation; Registered Pack shows FRED 0/7, BEA 0/2, BLS 0/3 fresh with 12 unobserved.
+- Fed rate hike Run Scenario: Rates 1.00 root, traced tendrils, Housing/Homebuilders elevated, SPI 35 with material paths, provenance sample.
+- LOD 2 Full remains visually crowded; Anomaly Alerts chip (11) is fixture-derived and louder than the unobserved pack.
+
+## 2026-08-17 America/Phoenix
+
+### Telemetry registered-pack SLA strip
+
+Status: complete.
+
+Implemented:
+- Right-rail **Registered Pack** section groups freshness by provider from the existing SLA report (offline fallback stays Unobserved).
+- Last pack-refresh fetched/failed/skipped counts when a refresh has run.
+- Explicitly labeled observation SLA, not capital flows or market action.
+
+Verification:
+- `npm.cmd test`: 113 JavaScript + 159 backend tests passed.
+
+## 2026-08-17 America/Phoenix
+
+### BEA/BLS live LKG pack ingest
+
+Status: complete.
+
+Implemented:
+- Added `backend/provider_replay.py` to parse BEA NIPA and BLS publicAPI snapshots into the same observation → normalize → manifest path as FRED.
+- `ingest_live_bea` / `ingest_live_bls` persist raw snapshots, vintages, and latest-known-good pointers.
+- Pack refresh no longer skips BEA/BLS; missing keys report `key_missing`. Run-from-LKG includes those providers when pointers exist.
+
+Verification:
+- `npm.cmd test`: 113 JavaScript + 159 backend tests passed.
+
+## 2026-08-17 America/Phoenix
+
+### Feel Real Spine (Phases A–D)
+
+Status: complete.
+
+Implemented:
+- **Phase A:** Wired `#freshness-status-chip` and Freshness SLA table to real `GET /data/freshness` / local unobserved state. Default evaluation no longer fabricates Fresh from fixture dates; ages come from vintage observations only. Local fallback chip reads `Unobserved / offline`.
+- **Phase B:** Added `backend/pack_refresh.py` with `POST /signal/refresh-pack` and `POST /signal/run-from-lkg`. UI: Refresh registered pack + Run from LKG / fixture pack, pack result panel, provenance on the current-run strip.
+- **Phase C:** Approved/implemented Chunk 3 map readability brief (`docs/architecture/mycelium-terminal-chunk-3-handoff.md`): stronger root/selection emphasis, clearer cluster labels, legend note that scores are 0–1 normalized stress exposure.
+- **Phase D:** Ritual copy (Ingest → Map → Trace → Export), report export provenance/freshness/boundary fields, 2008 historical calibration spot-check in Trace.
+
+Verification:
+- `npm.cmd test`: 113 JavaScript + 156 backend tests passed.
+- `node --check src/app.js` and `node --check src/reportExport.js` passed.
+- Focused backend: `tests.freshness_monitor_test` + `tests.pack_refresh_test` green.
+
 ## 2026-08-09 America/Phoenix
 
 ### Terminal Region Swap: Top Controls, Left Workspace

@@ -5,8 +5,19 @@ node_modules/
 venv/
 .env
 *.local
+*.log
+.pytest_cache/
+.claude/
+.cursor/
+
+# Local runtime data (deterministic fixtures and registries remain tracked)
 data/raw/
 data/normalized/
 data/manifests/
 data/db/
 
+# Blender generated binaries & renders (Python generator scripts remain tracked)
+renders/
+blender/*.blend
+blender/*.blend[0-9]
+blender/*.mp4
