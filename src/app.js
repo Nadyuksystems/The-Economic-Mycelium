@@ -150,13 +150,58 @@
     choke_malacca: { x: 36, y: 88 },
     freight_container_index: { x: 48, y: 88 },
     port_congestion_la_lb: { x: 58, y: 88 },
-    semiconductor_supply_chain: { x: 88, y: 88 }
+    semiconductor_supply_chain: { x: 88, y: 88 },
+
+    // Global OECD ICIO & Maritime Chokepoints Pack (16 nodes, clean 4x4 grid with right-edge breathing room)
+    fin_usd_funding: { x: 13, y: 18 },
+    fin_sovereign_credit: { x: 35, y: 18 },
+    bloc_mena_energy: { x: 58, y: 18 },
+    sec_semiconductors: { x: 80, y: 18 },
+    bloc_na: { x: 13, y: 39 },
+    bloc_eu: { x: 35, y: 39 },
+    corridor_hormuz: { x: 58, y: 39 },
+    bloc_east_asia: { x: 80, y: 39 },
+    corridor_panama: { x: 13, y: 60 },
+    corridor_suez: { x: 35, y: 60 },
+    sec_energy_refining: { x: 58, y: 60 },
+    corridor_malacca: { x: 80, y: 60 },
+    bloc_latam: { x: 13, y: 80 },
+    sec_agri_fertilizer: { x: 35, y: 80 },
+    sec_industrial_mfg: { x: 58, y: 80 },
+    bloc_asean_india: { x: 80, y: 80 },
+
+    // Eurozone Macro, Energy & Industrial Pack (10 nodes)
+    ecb_policy_rate: { x: 20, y: 18 },
+    eu_sovereign_spreads: { x: 18, y: 44 },
+    eu_banking_credit: { x: 24, y: 68 },
+    port_rotterdam: { x: 48, y: 16 },
+    eu_ttf_gas_lng: { x: 52, y: 36 },
+    eu_power_grid: { x: 52, y: 58 },
+    eu_semiconductors_asml: { x: 80, y: 20 },
+    eu_chemicals_materials: { x: 78, y: 42 },
+    eu_automotive_mfg: { x: 78, y: 64 },
+    eu_households_demand: { x: 50, y: 82 }
   };
+
+  let activePackGraphMode = false;
+
+  function getNodePosition(nodeId, allNodes = []) {
+    if (layout[nodeId]) {
+      return layout[nodeId];
+    }
+    const idx = Math.max(0, allNodes.findIndex((n) => n.id === nodeId));
+    const count = Math.max(1, allNodes.length);
+    const angle = (2 * Math.PI * idx) / count - Math.PI / 2;
+    return {
+      x: Math.round(50 + 34 * Math.cos(angle)),
+      y: Math.round(50 + 32 * Math.sin(angle))
+    };
+  }
 
   let currentLodLevel = 0; // 0=Macro, 1=Sectoral, 2=Full Detail
 
   function isNodeVisibleAtLod(node, lod) {
-    if (lod >= 2) return true;
+    if (activePackGraphMode || lod >= 2) return true;
     const isCorridor = node.type === "corridor" || node.type === "supply_chain";
     const isSector = node.type === "sector" || Boolean(node.gics_code);
     if (lod === 0) return !isCorridor && !isSector;
@@ -364,6 +409,8 @@
       comparisonMatrixSelection = new Set();
       scenarioMatrixRunIds = null;
       scenarioMatrixMessage = null;
+      activePackGraphMode = false;
+      refreshSpectralReport().catch(() => {});
     }
 
     if (activeRuntimeMode === BACKEND_MODE) {
@@ -1824,9 +1871,14 @@
         perturbedInputs[k] = Math.max(0.0, Math.min(1.0, baseVal + noise));
       });
 
-      const trialEvent = hasManualInputs(perturbedInputs)
+      const rawTrialEvent = hasManualInputs(perturbedInputs)
         ? buildManualScenarioEvent(perturbedInputs)
         : activeEvent;
+      const validNodeIds = new Set(activeGraph.nodes.map((node) => node.id));
+      const trialEvent = {
+        ...rawTrialEvent,
+        shocks: (rawTrialEvent.shocks || []).filter((shock) => validNodeIds.has(shock.nodeId))
+      };
       const trialRes = runStressPropagation(activeGraph, trialEvent);
       const trialNodes = trialRes.timeline[trialRes.timeline.length - 1].nodes;
       Object.keys(trialNodes).forEach((nid) => {
@@ -4352,7 +4404,7 @@
 
   function renderOrganicRegions(nodes, organicMap) {
     const clusters = [...nodes.reduce((groups, node) => {
-      const position = layout[node.id] ?? { x: 50, y: 50 };
+      const position = getNodePosition(node.id, nodes);
       const group = groups.get(node.cluster) ?? { cluster: node.cluster, nodes: [], x: 0, y: 0 };
       group.nodes.push(node);
       group.x += position.x;
@@ -4391,8 +4443,8 @@
             if (visibleNodeIds && (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target))) {
               return "";
             }
-            const source = layout[edge.source];
-            const target = layout[edge.target];
+            const source = getNodePosition(edge.source, graph.nodes);
+            const target = getNodePosition(edge.target, graph.nodes);
             const impact = impactByKey.get(`${edge.source}->${edge.target}`);
 
             if (!source || !target) {
@@ -4428,7 +4480,7 @@
   }
 
   function renderNodeButton(node, organicMap, changedSinceSelectedIds = new Set()) {
-    const position = layout[node.id] ?? { x: 50, y: 50 };
+    const position = getNodePosition(node.id, activeGraph?.nodes ?? []);
     const band = getStressBand(node.stress);
     const pressed = node.id === selectedNodeId ? "true" : "false";
     const mapNode = organicMap.nodes.get(node.id);
@@ -4827,6 +4879,22 @@
             steps: 4
           })
         });
+        if (lastGlobalPackSim?.spectral) {
+          lastSpectralReport = {
+            ...lastGlobalPackSim.spectral,
+            backend_engine: lastGlobalPackSim.backend_engine
+          };
+        }
+        if (lastGlobalPackSim?.scenario_result) {
+          activePackGraphMode = true;
+          selectedNodeId = selectedGlobalPackNode;
+          activeGraph = normalizeGraph(lastGlobalPackSim.scenario_result.graph);
+          activeEvent = normalizeEvent(lastGlobalPackSim.scenario_result.event);
+          cockpitUiState.activeWorkspace = "scenario";
+          cockpitUiState.scenarioAccordion = "globalpack";
+          renderScenarioResult(lastGlobalPackSim.scenario_result);
+          return;
+        }
       } else {
         lastGlobalPackSim = {
           pack_id: "global-oecd-icio",

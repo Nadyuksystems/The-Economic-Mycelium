@@ -8,6 +8,19 @@ Economies are not flat spreadsheets—they are coupled dependency networks. When
 
 > **Hard Doctrine Boundary ([PROJECT_DOCTRINE.md](PROJECT_DOCTRINE.md)):** Economic Mycelium is a **descriptive macro, supply-chain, and operational resilience research tool**. It is **not** a trading bot, does **not** forecast asset prices, and never emits buy/sell or portfolio allocation advice.
 
+![Economic Mycelium V2 Institutional Cockpit](docs/assets/cockpit-v2-global-hero.png)
+
+---
+
+## Performance: Compiled Rust (`PyO3` + `rayon`) & WebAssembly Kernel
+
+The core 4-state coupled solver lives in [`crates/mycelium-core/`](crates/mycelium-core/) and compiles to **both** a native multi-threaded Python extension (`PyO3` + `rayon`, releasing the GIL) and **WebAssembly (`wasm32-unknown-unknown`)**, with automatic NumPy fallback when unbuilt:
+
+| Workload (`global-oecd-icio`, 16 nodes × 4 coupled steps) | Runtime | Speedup | Max `|Rust − NumPy|` |
+| :--- | ---: | ---: | ---: |
+| **Rust (`mycelium-core` + `rayon`)** | **45.2 ms** | **28.56×** | **$7.22 \times 10^{-16}$** |
+| Vectorized NumPy fallback | 1,291.3 ms | 1.00× | reference |
+
 ---
 
 ## Key Capabilities

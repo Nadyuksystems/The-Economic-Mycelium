@@ -426,14 +426,15 @@ def get_packs_list() -> dict:
 @app.post("/packs/{pack_id}/simulate")
 def post_pack_simulate(pack_id: str, request: dict | None = None) -> dict:
     """Run V2 coupled production-financial dynamics and spectral analysis on any I-O pack."""
-    from .contracts import EconomicEvent, EventShock, PackSimulationRequest
+    from .contracts import EconomicEvent, EventShock, PackSimulationRequest, PropagationOptions
     from .dynamics.solver import CoupledDynamicsConfig, get_dynamics_backend_name, run_coupled_dynamics
     from .dynamics.spectral import analyze_spectral_regime
-    from .pack_loader import load_pack_operators
+    from .pack_loader import load_pack_graph, load_pack_operators
 
     req = PackSimulationRequest(**(request or {}))
     try:
         ops = load_pack_operators(pack_id)
+        pack_graph = load_pack_graph(pack_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -442,7 +443,7 @@ def post_pack_simulate(pack_id: str, request: dict | None = None) -> dict:
 
     event = EconomicEvent(
         id=f"pack-{pack_id}-{req.shock_node_id}",
-        label=f"Pack shock: {req.shock_node_id}",
+        label=f"{pack_id}: {req.shock_node_id} shock",
         origin=req.shock_node_id,
         summary=f"V2 coupled shock ({req.shock_magnitude:.2f}) applied to {req.shock_node_id} in {pack_id}.",
         description="Deterministic V2 coupled production-financial shock over declarative I-O pack.",
@@ -453,6 +454,11 @@ def post_pack_simulate(pack_id: str, request: dict | None = None) -> dict:
     traj = run_coupled_dynamics(ops, event, cfg)
     calm = run_coupled_dynamics(ops, event.model_copy(update={"shocks": []}), cfg)
     spec = analyze_spectral_regime(ops, state_x=traj.states[-1], config=cfg)
+    scenario_res = run_scenario(
+        pack_graph,
+        event,
+        options=PropagationOptions(steps=req.steps, engine_version="v2_coupled"),
+    )
 
     nodes_out = []
     for idx, nid in enumerate(ops.node_ids):
@@ -490,6 +496,7 @@ def post_pack_simulate(pack_id: str, request: dict | None = None) -> dict:
             ],
         },
         "nodes": nodes_out,
+        "scenario_result": scenario_res.model_dump(mode="json"),
     }
 
 

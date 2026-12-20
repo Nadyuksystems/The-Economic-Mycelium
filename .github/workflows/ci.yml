@@ -25,7 +25,7 @@ jobs:
         run: npm run test:js
 
       - name: Node syntax check
-        run: node --check src/app.js
+        run: node --check src/app.js && node --check src/dynamicsEngine.js
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -40,3 +40,22 @@ jobs:
 
       - name: Python compileall
         run: python -m compileall -q backend
+
+  rust-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Check native Rust core library
+        working-directory: crates/mycelium-core
+        run: cargo check --no-default-features --features parallel
+
+      - name: Build WebAssembly (wasm32) release kernel
+        working-directory: crates/mycelium-core
+        run: cargo build --release --target wasm32-unknown-unknown --no-default-features --features wasm

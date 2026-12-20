@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from .contracts import NodeType
+from .contracts import EconomicEdge, EconomicGraph, EconomicNode, EdgeDirection, NodeType, SourceProvenance
 from .dynamics.operators import NetworkOperators, build_operators_from_io_flows
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -77,3 +77,84 @@ def load_pack_operators(pack_id: str, packs_dir: Path = PACKS_DIR) -> NetworkOpe
         delays=delays,
         icr_overrides=icr_overrides,
     )
+
+
+def load_pack_graph(pack_id: str, packs_dir: Path = PACKS_DIR) -> EconomicGraph:
+    """Build a full EconomicGraph from a declarative I-O pack for canvas rendering & scenario tracing."""
+    pack_dir = packs_dir / pack_id
+    manifest_path = pack_dir / "pack.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"Pack '{pack_id}' not found at {manifest_path}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    io_path = pack_dir / manifest.get("io_flows_file", "io_flows.json")
+    if not io_path.exists():
+        raise FileNotFoundError(f"Pack '{pack_id}' is missing I-O flow file {io_path}")
+
+    io_data = json.loads(io_path.read_text(encoding="utf-8"))
+    node_order: list[str] = io_data["node_order"]
+    node_meta = {n["id"]: n for n in manifest["nodes"]}
+    y_by_id = {nid: float(val) for nid, val in zip(node_order, io_data["gross_output_y"])}
+
+    prov_raw = manifest.get("provenance", {})
+    source_type_raw = prov_raw.get("source_type", "sample")
+    source_type = "official" if source_type_raw == "official" else "sample"
+    provenance = [
+        SourceProvenance(
+            id=f"pack-{pack_id}",
+            title=manifest.get("name", pack_id),
+            source_type=source_type,
+            publisher=prov_raw.get("reference_framework", "Economic Mycelium"),
+            reliability=0.85 if source_type == "official" else 0.70,
+            notes=prov_raw.get("notes"),
+        )
+    ]
+
+    nodes: list[EconomicNode] = []
+    for nid in node_order:
+        meta = node_meta[nid]
+        ntype = NodeType(meta["type"])
+        sigma = float(meta.get("sigma", 0.55))
+        nodes.append(
+            EconomicNode(
+                id=nid,
+                label=meta.get("label", nid),
+                type=ntype,
+                cluster=meta.get("cluster", "global"),
+                stress=0.22,
+                liquidity=0.58,
+                inflation_heat=0.25,
+                credit_stress=0.22,
+                volatility=0.24,
+                growth_pressure=0.22,
+                resilience=0.16,
+                description=f"{meta.get('label', nid)} ({manifest.get('name', pack_id)}, CES sigma={sigma:.2f}).",
+                evidence=[
+                    f"Pack: {pack_id} ({prov_raw.get('reference_framework', 'I-O table')})",
+                    f"Short-run CES elasticity sigma={sigma:.2f}, baseline ICR={meta.get('icr_base', 4.0)}x.",
+                ],
+            )
+        )
+
+    edges: list[EconomicEdge] = []
+    for item in io_data["flows"]:
+        src = item["source"]
+        tgt = item["target"]
+        flow = float(item["flow"])
+        tgt_y = max(y_by_id.get(tgt, 1.0), 1e-3)
+        # Scale empirical technical coefficient into [0.15, 0.95] transmission weight
+        norm_w = round(min(0.95, max(0.15, (flow / tgt_y) * 2.2)), 3)
+        edges.append(
+            EconomicEdge(
+                source=src,
+                target=tgt,
+                relationship_type="input_output_flow",
+                weight=norm_w,
+                delay=int(item.get("delay", 0)),
+                confidence=0.85,
+                direction=EdgeDirection.PRESSURE,
+                explanation=f"I-O flow ({flow:.2f}) transmitting supply/cost and demand coupling from {src} to {tgt}.",
+            )
+        )
+
+    return EconomicGraph(nodes=nodes, edges=edges, provenance=provenance)
